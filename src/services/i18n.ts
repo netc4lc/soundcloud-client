@@ -4,6 +4,20 @@ export type Language = 'ru' | 'en';
 
 export const translations = {
   ru: {
+    appUpdates: 'Обновления',
+    updateCurrentVersion: 'Установлена версия',
+    updateReadingStatus: 'Загружаем состояние обновлений…',
+    updateIdle: 'Приложение проверяет новые версии в GitHub Releases.',
+    updateManual: 'Для этого формата установки обновления доступны на GitHub Releases.',
+    updateChecking: 'Ищем новую версию…',
+    updateCurrent: 'У вас последняя версия.',
+    updateDownloading: 'Скачиваем обновление…',
+    updateReady: 'Обновление скачано. Оно установится при выходе или перезапуске.',
+    updateInstalling: 'Устанавливаем обновление…',
+    updateError: 'Не удалось обновить приложение. Попробуйте проверить обновления ещё раз.',
+    updateCheck: 'Проверить обновления',
+    updateRestart: 'Перезапустить и обновить',
+    updateGithubReleases: 'Релизы на GitHub',
 
     home: 'Главная',
     library: 'Моя музыка',
@@ -279,6 +293,20 @@ export const translations = {
     back: 'Назад',
   },
   en: {
+    appUpdates: 'Updates',
+    updateCurrentVersion: 'Installed version',
+    updateReadingStatus: 'Loading update status…',
+    updateIdle: 'The app checks GitHub Releases for new versions.',
+    updateManual: 'Updates for this installation format are available on GitHub Releases.',
+    updateChecking: 'Checking for a new version…',
+    updateCurrent: 'You have the latest version.',
+    updateDownloading: 'Downloading the update…',
+    updateReady: 'Update downloaded. It will install when you quit or restart the app.',
+    updateInstalling: 'Installing the update…',
+    updateError: 'Could not update the app. Try checking for updates again.',
+    updateCheck: 'Check for updates',
+    updateRestart: 'Restart and update',
+    updateGithubReleases: 'GitHub Releases',
 
     home: 'Home',
     library: 'Library',

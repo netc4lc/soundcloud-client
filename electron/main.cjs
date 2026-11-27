@@ -4,6 +4,9 @@ const fs = require('fs');
 const https = require('https');
 const http = require('http');
 const { pathToFileURL } = require('url');
+const overlayLayout = require('./overlay-layout.json');
+const { setupUpdates } = require('./updates.cjs');
+const { getWindowSize, getCardBounds, isInsideCard, fitInWorkArea, readCardSize } = require('./overlay-geometry.cjs');
 const {
   BuiltinBypassProxy,
   checkTcpPort,
@@ -39,6 +42,12 @@ try {
 let mainWindow = null;
 let overlayWindow = null;
 let cachedOverlayState = null;
+const isWindows = process.platform === 'win32';
+const overlayPadding = isWindows ? overlayLayout.windowsPadding : overlayLayout.defaultPadding;
+let overlayCard = { width: overlayLayout.defaultWidth, height: overlayLayout.compactHeight, radius: 25 };
+let overlayPointerCaptured = false;
+let overlayIgnoresMouse = false;
+let overlayInputTimer = null;
 
 function safeSend(win, channel, ...args) {
   try {
@@ -448,28 +457,43 @@ async function probeProxyRule(rule) {
   }
 }
 
+function updateOverlayInput() {
+  if (!isWindows || !overlayWindow?.isVisible()) return;
+  const card = getCardBounds(overlayWindow.getContentBounds(), overlayCard, overlayPadding);
+  const ignore = !overlayPointerCaptured && !isInsideCard(screen.getCursorScreenPoint(), card, overlayCard.radius);
+  if (ignore !== overlayIgnoresMouse) {
+    overlayWindow.setIgnoreMouseEvents(ignore);
+    overlayIgnoresMouse = ignore;
+  }
+}
+
+function stopOverlayInput() {
+  if (overlayInputTimer) clearInterval(overlayInputTimer);
+  overlayInputTimer = null;
+  overlayPointerCaptured = false;
+}
+
 function createOverlayWindow() {
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     return overlayWindow;
   }
 
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenWidth } = primaryDisplay.workAreaSize;
-  const overlayWidth = 560;
-  const overlayHeight = 50;
-  const posX = Math.round((screenWidth - overlayWidth) / 2);
-  const posY = 14;
+  overlayCard = { width: overlayLayout.defaultWidth, height: overlayLayout.compactHeight, radius: 25 };
+  overlayIgnoresMouse = false;
+  const { workArea } = mainWindow && !mainWindow.isDestroyed()
+    ? screen.getDisplayMatching(mainWindow.getBounds())
+    : screen.getPrimaryDisplay();
+  const size = getWindowSize(overlayCard, overlayPadding);
+  const bounds = fitInWorkArea({
+    ...size,
+    x: workArea.x + (workArea.width - size.width) / 2,
+    y: workArea.y + 14,
+  }, workArea);
 
   overlayWindow = new BrowserWindow({
     title: 'SoundCloud Desktop Island',
-    width: overlayWidth,
-    height: overlayHeight,
-    minWidth: 320,
-    minHeight: 44,
-    maxWidth: 960,
-    maxHeight: 260,
-    x: posX,
-    y: posY,
+    ...bounds,
+    ...(isWindows ? { roundedCorners: false } : {}),
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -491,9 +515,6 @@ function createOverlayWindow() {
     },
   });
 
-  overlayWindow.setMinimumSize(320, 44);
-  overlayWindow.setMaximumSize(960, 260);
-
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
@@ -514,7 +535,17 @@ function createOverlayWindow() {
     }
   });
 
+  if (isWindows) {
+    overlayWindow.on('show', () => {
+      stopOverlayInput();
+      updateOverlayInput();
+      overlayInputTimer = setInterval(updateOverlayInput, 24);
+    });
+    overlayWindow.on('hide', stopOverlayInput);
+  }
+
   overlayWindow.on('closed', () => {
+    stopOverlayInput();
     overlayWindow = null;
   });
 
@@ -522,12 +553,15 @@ function createOverlayWindow() {
 }
 
 function createWindow() {
+  const { width: availableWidth, height: availableHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const width = isWindows ? Math.min(1300, availableWidth) : 1300;
+  const height = isWindows ? Math.min(870, availableHeight) : 870;
   mainWindow = new BrowserWindow({
     title: 'SoundCloud Desktop',
-    width: 1300,
-    height: 870,
-    minWidth: 1024,
-    minHeight: 700,
+    width,
+    height,
+    minWidth: Math.min(1024, width),
+    minHeight: Math.min(700, height),
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 18 } }
       : process.platform === 'win32'
@@ -557,6 +591,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
   });
 
   mainWindow.on('minimize', () => {
@@ -626,72 +661,45 @@ ipcMain.on('sc:overlay-action', (event, data) => {
   safeSend(mainWindow, 'sc:overlay-command', { action, payload });
 });
 
-ipcMain.on('sc:overlay-move', (event, { deltaX, deltaY }) => {
-  if (overlayWindow && !overlayWindow.isDestroyed()) {
-    try {
-      const [currentX, currentY] = overlayWindow.getPosition();
-      overlayWindow.setPosition(Math.round(currentX + deltaX), Math.round(currentY + deltaY));
-    } catch {}
-  }
+ipcMain.on('sc:overlay-pointer-captured', (event, captured) => {
+  if (!isWindows || event.sender !== overlayWindow?.webContents) return;
+  overlayPointerCaptured = captured === true;
+  updateOverlayInput();
 });
 
-ipcMain.handle('sc:get-overlay-bounds', () => {
-  if (overlayWindow && !overlayWindow.isDestroyed()) {
-    try {
-      return overlayWindow.getBounds();
-    } catch {}
-  }
-  return { x: 0, y: 14, width: 604, height: 74 };
+ipcMain.on('sc:overlay-move', (event, deltaX, deltaY) => {
+  if (event.sender !== overlayWindow?.webContents || ![deltaX, deltaY].every(Number.isFinite)) return;
+  const bounds = overlayWindow.getBounds();
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const next = fitInWorkArea({ ...bounds, x: bounds.x + deltaX, y: bounds.y + deltaY }, workArea);
+  overlayWindow.setPosition(next.x, next.y);
 });
 
-ipcMain.handle('sc:resize-overlay', (event, payload, legacyHeight, legacyNewX) => {
-  if (overlayWindow && !overlayWindow.isDestroyed()) {
-    try {
-      const bounds = overlayWindow.getBounds();
-      let width = bounds.width;
-      let height = bounds.height;
-      let targetX = bounds.x;
-      let targetY = bounds.y;
-
-      if (typeof payload === 'number') {
-        width = payload;
-        if (typeof legacyHeight === 'number') height = legacyHeight;
-        if (typeof legacyNewX === 'number') {
-          targetX = legacyNewX;
-        } else {
-          targetX = Math.round(bounds.x - (width - bounds.width) / 2);
-        }
-      } else if (payload && typeof payload === 'object') {
-        if (typeof payload.width === 'number') width = payload.width;
-        if (typeof payload.height === 'number') height = payload.height;
-        if (typeof payload.x === 'number') {
-          targetX = payload.x;
-        } else if (typeof payload.newX === 'number') {
-          targetX = payload.newX;
-        } else if (typeof payload.width === 'number') {
-          targetX = Math.round(bounds.x - (width - bounds.width) / 2);
-        }
-        if (typeof payload.y === 'number') targetY = payload.y;
-      }
-
-      const clampedW = Math.max(320, Math.min(960, Math.round(width)));
-      const clampedH = Math.max(44, Math.min(260, Math.round(height)));
-      if (process.platform === 'linux') {
-        overlayWindow.setResizable(true);
-      }
-      overlayWindow.setMinimumSize(320, 44);
-      overlayWindow.setMaximumSize(960, 260);
-      overlayWindow.setBounds({
-        x: Math.round(targetX),
-        y: Math.round(targetY),
-        width: clampedW,
-        height: clampedH,
-      });
-      if (process.platform === 'linux') {
-        overlayWindow.setResizable(false);
-      }
-    } catch {}
+ipcMain.handle('sc:resize-overlay', (event, payload) => {
+  if (event.sender !== overlayWindow?.webContents) return;
+  const card = readCardSize(payload);
+  if (!card) return;
+  overlayCard = card;
+  const bounds = overlayWindow.getBounds();
+  const { workArea } = screen.getDisplayMatching(bounds);
+  const size = getWindowSize(card, overlayPadding);
+  const width = Math.min(size.width, workArea.width);
+  const height = Math.min(size.height, workArea.height);
+  const widthChange = width - bounds.width;
+  const x = bounds.x - widthChange * (payload.anchor === 'left' ? 0 : payload.anchor === 'right' ? 1 : 0.5);
+  const next = fitInWorkArea({ x, y: bounds.y, width, height }, workArea);
+  if (next.width === bounds.width && next.height === bounds.height && next.x === bounds.x && next.y === bounds.y) {
+    updateOverlayInput();
+    return;
   }
+  const toggleResizable = process.platform === 'linux';
+  if (toggleResizable) overlayWindow.setResizable(true);
+  try {
+    overlayWindow.setBounds(next);
+  } finally {
+    if (toggleResizable) overlayWindow.setResizable(false);
+  }
+  updateOverlayInput();
 });
 
 ipcMain.handle('sc:restore-main-window', () => {
@@ -1362,6 +1370,11 @@ app.whenReady().then(async () => {
 
     await applyNetworkRoute();
 
+    setupUpdates({
+      isMainWindow: (event) => event.sender === mainWindow?.webContents,
+      notify: (status) => safeSend(mainWindow, 'sc:update-status-changed', status),
+      getProxyConfig: getSessionProxyConfigForCurrentState,
+    });
     createWindow();
 
     try {

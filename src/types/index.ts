@@ -184,7 +184,15 @@ export interface NetworkStatus {
   builtin?: { running: boolean; port: number; proxy: string | null };
 }
 
+export interface AppUpdateStatus {
+  state: 'idle' | 'manual' | 'checking' | 'current' | 'downloading' | 'ready' | 'installing' | 'error';
+  currentVersion: string;
+  version?: string;
+  progress?: number;
+}
+
 export interface ElectronAPI {
+  platform: string;
   openLoginWindow: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   syncSession: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   getClientId: (forceRefresh?: boolean) => Promise<string>;
@@ -214,18 +222,18 @@ export interface ElectronAPI {
   builtinProxyStop: () => Promise<any>;
   builtinProxyStatus: () => Promise<any>;
   relaunchApp: () => Promise<any>;
+  getUpdateStatus: () => Promise<AppUpdateStatus | null>;
+  checkForUpdates: () => Promise<AppUpdateStatus | null>;
+  installUpdate: () => Promise<AppUpdateStatus | null>;
+  onUpdateStatusChanged: (callback: (status: AppUpdateStatus) => void) => () => void;
   
   sendOverlayState: (state: OverlayState) => void;
   onOverlayState: (callback: (state: OverlayState) => void) => () => void;
   sendOverlayAction: (action: string, payload?: any) => void;
   onOverlayCommand: (callback: (cmd: { action: string; payload?: any }) => void) => () => void;
-  getOverlayBounds?: () => Promise<{ x: number; y: number; width: number; height: number }>;
-  resizeOverlay: (
-    widthOrPayload: number | { width?: number; height?: number; x?: number; y?: number; newX?: number },
-    height?: number,
-    newX?: number
-  ) => Promise<void>;
+  resizeOverlay: (size: { width: number; height: number; radius: number; anchor?: 'left' | 'right' }) => Promise<void>;
   moveOverlay?: (deltaX: number, deltaY: number) => void;
+  setOverlayPointerCaptured?: (captured: boolean) => void;
   restoreMainWindow: () => Promise<void>;
   toggleOverlay: (show?: boolean) => Promise<boolean>;
   searchPinterest?: (query: string, animated?: boolean) => Promise<any[]>;

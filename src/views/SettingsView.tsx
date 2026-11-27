@@ -30,6 +30,7 @@ import { pinterestService, PinterestWallpaperItem, AESTHETIC_SEARCH_TAGS } from 
 import { Tabs } from '@/components/ui/Tabs';
 import { Button } from '@/components/ui/Button';
 import { NetworkSettingsPanel } from '@/components/NetworkSettingsPanel';
+import { UpdateSettingsPanel } from '@/components/UpdateSettingsPanel';
 import { useI18n } from '@/services/i18n';
 
 interface SettingsViewProps {
@@ -241,6 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
     { id: 'network', label: 'Сеть и DNS', icon: <Network size={14} /> },
     { id: 'downloads', label: t('downloads'), icon: <Download size={14} /> },
     { id: 'account', label: t('profile'), icon: <User size={14} /> },
+    ...(window.electronAPI ? [{ id: 'updates', label: t('appUpdates'), icon: <Download size={14} /> }] : []),
   ];
 
   return (
@@ -1001,6 +1003,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
           <NetworkSettingsPanel />
         </div>
       )}
+
+      {activeTab === 'updates' && <UpdateSettingsPanel />}
 
       {activeTab === 'downloads' && (
         <div className="space-y-4 bg-sc-surface border border-sc-border p-6 rounded-sc-card shadow-lg">

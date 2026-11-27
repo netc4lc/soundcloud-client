@@ -19,8 +19,9 @@ import {
 import { OverlayState } from '@/types';
 import { useI18n } from '@/services/i18n';
 
-const PADDING_X = 0;
-const PADDING_Y = 0;
+import layout from '../../electron/overlay-layout.json';
+
+const roundedRadius = { pill: 25, expanded: 24, squircle: 16 };
 
 export default function DesktopOverlay() {
   const { t } = useI18n();
@@ -38,17 +39,19 @@ export default function DesktopOverlay() {
   });
 
   const [mode, setMode] = useState<'compact' | 'expanded'>(() => {
-    return (localStorage.getItem('sc_overlay_mode') as 'compact' | 'expanded') || 'compact';
+    return localStorage.getItem('sc_overlay_mode') === 'expanded' ? 'expanded' : 'compact';
   });
 
   const [shapeStyle, setShapeStyle] = useState<'pill' | 'squircle'>(() => {
-    return (localStorage.getItem('sc_overlay_shape') as 'pill' | 'squircle') || 'pill';
+    return localStorage.getItem('sc_overlay_shape') === 'squircle' ? 'squircle' : 'pill';
   });
 
-  const [cardWidth, setCardWidth] = useState<number>(() => {
-    const saved = localStorage.getItem('sc_overlay_width');
-    const parsed = saved ? parseInt(saved, 10) : 560;
-    return Math.max(380, Math.min(960, isNaN(parsed) ? 560 : parsed));
+  const [{ width: cardWidth, anchor }, setCardSize] = useState<{
+    width: number;
+    anchor?: 'left' | 'right';
+  }>(() => {
+    const saved = Number.parseInt(localStorage.getItem('sc_overlay_width') || '', 10);
+    return { width: Math.max(layout.minWidth, Math.min(layout.maxWidth, saved || layout.defaultWidth)) };
   });
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -69,145 +72,104 @@ export default function DesktopOverlay() {
     }
   }, [state.volume]);
 
-  const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
+  const cancelGestureRef = useRef<(() => void) | null>(null);
+  const isWindows = window.electronAPI?.platform === 'win32';
+  const padding = isWindows ? layout.windowsPadding : layout.defaultPadding;
+  const cardHeight = (mode === 'compact' ? layout.compactHeight : layout.expandedHeight)
+    + (isSettingsOpen ? layout.settingsHeight : 0);
+  const radius = shapeStyle === 'squircle'
+    ? roundedRadius.squircle
+    : mode === 'compact' && !isSettingsOpen ? roundedRadius.pill : roundedRadius.expanded;
 
-  const isDraggingRef = useRef(false);
-  const isResizingRef = useRef(false);
-  const startPosRef = useRef({ x: 0, y: 0 });
+  const startGesture = (
+    event: React.PointerEvent<HTMLElement>,
+    move: (event: PointerEvent) => void,
+    end?: (event?: PointerEvent) => void,
+  ) => {
+    if (event.button !== 0 || cancelGestureRef.current) return false;
+    const target = event.currentTarget;
+    const pointerId = event.pointerId;
+    event.preventDefault();
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || isResizingRef.current || isScrubbing) return;
-    const target = e.target as HTMLElement;
-
-    if (target.closest('button, input, select, textarea, a, [data-interactive="true"], [data-resize-handle="true"]')) {
-      return;
-    }
-
-    isDraggingRef.current = true;
-    startPosRef.current = { x: e.screenX, y: e.screenY };
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!isDraggingRef.current) return;
-      const deltaX = moveEvent.screenX - startPosRef.current.x;
-      const deltaY = moveEvent.screenY - startPosRef.current.y;
-      startPosRef.current = { x: moveEvent.screenX, y: moveEvent.screenY };
-
-      if (deltaX !== 0 || deltaY !== 0) {
-        if (window.electronAPI?.moveOverlay) {
-          window.electronAPI.moveOverlay(deltaX, deltaY);
-        }
+    const finish = (upEvent?: PointerEvent) => {
+      cancelGestureRef.current = null;
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onEnd, true);
+      window.removeEventListener('pointercancel', onEnd, true);
+      target.removeEventListener('lostpointercapture', onEnd);
+      window.removeEventListener('blur', cancel);
+      if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      window.electronAPI?.setOverlayPointerCaptured?.(false);
+      end?.(upEvent);
+    };
+    const cancel = () => finish();
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      if (moveEvent.pointerType === 'mouse' && !(moveEvent.buttons & 1)) cancel();
+      else move(moveEvent);
+    };
+    const onEnd = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId === pointerId) {
+        finish(endEvent.type === 'pointerup' ? endEvent : undefined);
       }
     };
 
-    const handleMouseUp = () => {
-      isDraggingRef.current = false;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    target.setPointerCapture(pointerId);
+    cancelGestureRef.current = cancel;
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onEnd, true);
+    window.addEventListener('pointercancel', onEnd, true);
+    target.addEventListener('lostpointercapture', onEnd);
+    window.addEventListener('blur', cancel);
+    window.electronAPI?.setOverlayPointerCaptured?.(true);
+    return true;
   };
 
-  const handleSeekMouseDown = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (e.button !== 0 || !progressBarRef.current) return;
+  useEffect(() => () => cancelGestureRef.current?.(), []);
 
-    const rect = progressBarRef.current.getBoundingClientRect();
+  const handleDragStart = (event: React.PointerEvent<HTMLElement>) => {
+    let x = event.screenX;
+    let y = event.screenY;
+    let moved = false;
+    startGesture(event, (moveEvent) => {
+      const dx = moveEvent.screenX - x;
+      const dy = moveEvent.screenY - y;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      if (dx || dy) window.electronAPI?.moveOverlay?.(dx, dy);
+      x = moveEvent.screenX;
+      y = moveEvent.screenY;
+    });
+  };
 
-    const calculateRatio = (clientX: number) => {
-      const offsetX = Math.max(0, Math.min(rect.width, clientX - rect.left));
-      return rect.width > 0 ? offsetX / rect.width : 0;
-    };
-
-    setIsScrubbing(true);
-    const initialRatio = calculateRatio(e.clientX);
-    setScrubRatio(initialRatio);
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const ratio = calculateRatio(moveEvent.clientX);
-      setScrubRatio(ratio);
-    };
-
-    const handleMouseUp = (upEvent: MouseEvent) => {
-      const finalRatio = Math.max(0, Math.min(0.999, calculateRatio(upEvent.clientX)));
-      setIsScrubbing(false);
+  const handleSeekStart = (event: React.PointerEvent<HTMLElement>) => {
+    const rect = progressBarRef.current?.getBoundingClientRect();
+    if (!rect?.width) return;
+    const ratioAt = (clientX: number) => Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
+    const started = startGesture(event, (moveEvent) => {
+      setScrubRatio(ratioAt(moveEvent.clientX));
+    }, (upEvent) => {
       setScrubRatio(null);
-      setState((prev) => ({ ...prev, progress: finalRatio }));
-      handleAction('seek', finalRatio);
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+      if (!upEvent) return;
+      const progress = ratioAt(upEvent.clientX);
+      setState((prev) => ({ ...prev, progress }));
+      handleAction('seek', progress);
+    });
+    if (started) setScrubRatio(ratioAt(event.clientX));
   };
 
-  const getTargetHeight = (curMode: 'compact' | 'expanded', openSettings: boolean) => {
-    const baseH = curMode === 'compact' ? 50 : 104;
-    return openSettings ? baseH + 52 : baseH;
-  };
-
-  const handleEdgeResizeStart = async (e: React.MouseEvent, direction: 'left' | 'right') => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (e.button !== 0) return;
-
-    isResizingRef.current = true;
-    const startX = e.screenX;
-    const startCardW = cardWidth;
-    const targetH = getTargetHeight(mode, isSettingsOpen);
-
-    let startBounds = { x: 0, y: 14, width: startCardW, height: targetH };
-    if (window.electronAPI?.getOverlayBounds) {
-      try {
-        startBounds = await window.electronAPI.getOverlayBounds();
-      } catch {}
-    }
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!isResizingRef.current) return;
-      const delta = moveEvent.screenX - startX;
-
-      if (direction === 'right') {
-        const nextCardW = Math.max(380, Math.min(960, Math.round(startCardW + delta)));
-        setCardWidth(nextCardW);
-        localStorage.setItem('sc_overlay_width', nextCardW.toString());
-
-        if (window.electronAPI?.resizeOverlay) {
-          window.electronAPI.resizeOverlay({
-            width: nextCardW,
-            height: targetH,
-            x: startBounds.x,
-          });
-        }
-      } else {
-        const nextCardW = Math.max(380, Math.min(960, Math.round(startCardW - delta)));
-        const growth = nextCardW - startCardW;
-        setCardWidth(nextCardW);
-        localStorage.setItem('sc_overlay_width', nextCardW.toString());
-
-        if (window.electronAPI?.resizeOverlay) {
-          window.electronAPI.resizeOverlay({
-            width: nextCardW,
-            height: targetH,
-            x: startBounds.x - growth,
-          });
-        }
-      }
-    };
-
-    const handleMouseUp = () => {
-      isResizingRef.current = false;
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+  const handleResizeStart = (event: React.PointerEvent<HTMLElement>, edge: 'left' | 'right') => {
+    const startX = event.screenX;
+    let lastWidth = cardWidth;
+    startGesture(event, (moveEvent) => {
+      const delta = (moveEvent.screenX - startX) * (edge === 'left' ? -1 : 1);
+      const width = Math.max(layout.minWidth, Math.min(layout.maxWidth, Math.round(cardWidth + delta)));
+      if (width === lastWidth) return;
+      lastWidth = width;
+      setCardSize({ width, anchor: edge === 'left' ? 'right' : 'left' });
+    });
   };
 
   useEffect(() => {
@@ -242,12 +204,12 @@ export default function DesktopOverlay() {
 
   useEffect(() => {
     localStorage.setItem('sc_overlay_mode', mode);
-    localStorage.setItem('sc_overlay_width', cardWidth.toString());
-    const targetH = getTargetHeight(mode, isSettingsOpen);
-    if (window.electronAPI?.resizeOverlay) {
-      window.electronAPI.resizeOverlay({ width: cardWidth, height: targetH });
-    }
-  }, [mode, isSettingsOpen, cardWidth]);
+    localStorage.setItem('sc_overlay_width', String(cardWidth));
+  }, [mode, cardWidth]);
+
+  useEffect(() => {
+    window.electronAPI?.resizeOverlay({ width: cardWidth, height: cardHeight, radius, anchor });
+  }, [cardWidth, cardHeight, radius, anchor]);
 
   useEffect(() => {
     localStorage.setItem('sc_overlay_shape', shapeStyle);
@@ -319,26 +281,18 @@ export default function DesktopOverlay() {
 
   return (
     <div
-      onMouseDown={handleMouseDown}
-      className="w-screen h-screen flex items-start justify-center p-0 m-0 select-none bg-transparent overflow-hidden font-sans cursor-grab active:cursor-grabbing"
+      className="box-border flex h-screen w-screen items-start justify-center overflow-hidden bg-transparent font-sans select-none"
+      style={{ padding: `${padding.top}px ${padding.x}px ${padding.bottom}px` }}
     >
-
       <div
-        onMouseDown={handleMouseDown}
-        style={{ height: `${getTargetHeight(mode, isSettingsOpen)}px`, maxWidth: `${cardWidth}px` }}
-        className={`w-full flex flex-col justify-between overflow-hidden relative border border-zinc-800/80 bg-[#0c0c0e] cursor-grab active:cursor-grabbing shadow-none transition-[border-radius] duration-200 ${
-          shapeStyle === 'pill'
-            ? mode === 'compact' && !isSettingsOpen
-              ? 'rounded-full'
-              : 'rounded-3xl'
-            : 'rounded-2xl'
-        }`}
+        data-overlay-card
+        style={{ height: cardHeight, maxHeight: '100%', maxWidth: cardWidth, borderRadius: radius }}
+        className={`relative flex w-full flex-col overflow-hidden border border-zinc-800/80 bg-[#0c0c0e] ${isWindows ? 'shadow-[0_5px_12px_rgba(0,0,0,0.65),0_2px_4px_rgba(0,0,0,0.55)]' : ''}`}
       >
-
         <div
           data-resize-handle="true"
-          onMouseDown={(e) => handleEdgeResizeStart(e, 'left')}
-          className="absolute left-0 top-0 bottom-0 w-3.5 z-50 cursor-ew-resize flex items-center justify-center group"
+          onPointerDown={(e) => handleResizeStart(e, 'left')}
+          className="absolute left-0 top-[25px] z-50 flex h-6 w-2.5 -translate-y-1/2 touch-none items-center justify-center group cursor-ew-resize"
           title={t('overlayResizeTip')}
         >
           <div className="w-0.5 h-4 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-colors" />
@@ -346,8 +300,8 @@ export default function DesktopOverlay() {
 
         <div
           data-resize-handle="true"
-          onMouseDown={(e) => handleEdgeResizeStart(e, 'right')}
-          className="absolute right-0 top-0 bottom-0 w-3.5 z-50 cursor-ew-resize flex items-center justify-center group"
+          onPointerDown={(e) => handleResizeStart(e, 'right')}
+          className="absolute right-0 top-[25px] z-50 flex h-6 w-2.5 -translate-y-1/2 touch-none items-center justify-center group cursor-ew-resize"
           title={t('overlayResizeTip')}
         >
           <div className="w-0.5 h-4 rounded-full bg-zinc-700/60 group-hover:bg-zinc-400 transition-colors" />
@@ -356,8 +310,8 @@ export default function DesktopOverlay() {
         <div
           ref={progressBarRef}
           data-interactive="true"
-          onMouseDown={handleSeekMouseDown}
-          className="absolute top-0 left-0 right-0 h-3 cursor-pointer group/seek z-40 select-none"
+          onPointerDown={handleSeekStart}
+          className="absolute inset-x-0 top-0 z-40 h-2 touch-none cursor-pointer group/seek select-none"
           title={`${t('overlayScrubTip')}: ${formatTime(currentSeconds)} / ${formatTime(state.duration || 0)}`}
         >
 
@@ -373,7 +327,7 @@ export default function DesktopOverlay() {
 
               <div
                 className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white border border-black/40 shadow-sm transition-transform pointer-events-none ${
-                  isScrubbing ? 'scale-125 opacity-100' : 'opacity-0 group-hover/seek:opacity-100 scale-100'
+                  scrubRatio !== null ? 'scale-125 opacity-100' : 'opacity-0 group-hover/seek:opacity-100 scale-100'
                 }`}
                 style={{
                   boxShadow: `0 0 6px ${accent}`,
@@ -384,15 +338,12 @@ export default function DesktopOverlay() {
         </div>
 
         <div
-          onMouseDown={handleMouseDown}
-          className={`flex items-center px-3.5 py-1.5 gap-2.5 h-[50px] cursor-grab active:cursor-grabbing ${
-            shapeStyle === 'pill' ? 'px-4' : 'px-3.5'
-          }`}
+          className="flex h-[50px] shrink-0 items-center gap-1.5 px-3 py-1.5 min-[520px]:gap-2.5 min-[520px]:px-4"
         >
 
           <div
-            onMouseDown={handleMouseDown}
-            className="cursor-grab active:cursor-grabbing text-zinc-500 hover:text-white px-0.5 py-1.5 flex items-center justify-center transition-colors shrink-0 select-none"
+            onPointerDown={handleDragStart}
+            className="flex h-6 w-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-zinc-500 transition-colors hover:text-white active:cursor-grabbing"
             title={t('overlayDragTip')}
           >
             <GripVertical size={14} />
@@ -430,10 +381,9 @@ export default function DesktopOverlay() {
           </div>
 
           <div
-            onMouseDown={handleMouseDown}
             onDoubleClick={handleRestoreApp}
-            className="flex-1 min-w-0 pr-1 cursor-grab active:cursor-grabbing"
-            title={`${t('overlayDragTip')} • 2x: ${t('overlayRestore')}`}
+            className="min-w-0 flex-1 pr-1"
+            title={`2x: ${t('overlayRestore')}`}
           >
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-white truncate leading-snug">
@@ -456,7 +406,7 @@ export default function DesktopOverlay() {
           {cardWidth >= 480 && (
             <div
               data-interactive="true"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800/80 border border-zinc-800/80 text-zinc-300 transition-colors select-none shrink-0"
+              className="hidden min-[520px]:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800/80 border border-zinc-800/80 text-zinc-300 transition-colors select-none shrink-0"
               title={`${t('systemTime') || 'Время ПК'}: ${pcTimeTooltip}`}
             >
               <Clock size={11} className="shrink-0" style={{ color: accent }} />
@@ -468,7 +418,7 @@ export default function DesktopOverlay() {
 
           <div
             data-interactive="true"
-            className="flex items-center gap-1.5 shrink-0"
+            className="flex items-center gap-0.5 min-[520px]:gap-1.5 shrink-0"
           >
             <button
               onClick={() => handleAction('prev')}
@@ -522,7 +472,7 @@ export default function DesktopOverlay() {
 
           <div
             data-interactive="true"
-            className="flex items-center gap-1 shrink-0 pl-1 border-l border-zinc-800/80"
+            className="flex shrink-0 items-center gap-0.5 border-l border-zinc-800/80 pl-1 min-[520px]:gap-1"
           >
             <button
               onClick={toggleMode}
@@ -578,12 +528,11 @@ export default function DesktopOverlay() {
         {isSettingsOpen && (
           <div
             data-interactive="true"
-            onMouseDown={(e) => e.stopPropagation()}
-            className="px-4 py-2 bg-[#09090b]/98 border-t border-zinc-800/80 flex items-center justify-between gap-3 h-[52px] select-none text-xs backdrop-blur-xl"
+            className="flex h-[52px] shrink-0 items-center gap-2 border-t border-zinc-800/80 bg-[#09090b] px-3 py-2 text-xs min-[520px]:gap-3 min-[520px]:px-4"
           >
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500 mr-0.5">
+              <span className="mr-0.5 hidden text-[10px] font-bold uppercase tracking-wider text-zinc-500 min-[520px]:inline">
                 {t('overlayShape') || 'Форма'}
               </span>
               <div className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-zinc-800">
@@ -648,7 +597,7 @@ export default function DesktopOverlay() {
                 </span>
               </div>
 
-              <div className="flex-1 min-w-[80px] flex items-center relative group/vol">
+              <div className="relative flex min-w-0 flex-1 items-center group/vol">
                 <input
                   type="range"
                   min="0"
@@ -663,7 +612,7 @@ export default function DesktopOverlay() {
                 />
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="hidden shrink-0 items-center gap-1 min-[540px]:flex">
                 {[
                   { label: '0%', val: 0 },
                   { label: '50%', val: 50 },
@@ -702,9 +651,7 @@ export default function DesktopOverlay() {
 
         {mode === 'expanded' && (
           <div
-            onMouseDown={handleMouseDown}
-            className="px-5 py-2.5 bg-black/40 border-t border-zinc-800/60 flex flex-col justify-center min-h-[50px] cursor-grab active:cursor-grabbing"
-            title={t('overlayDragTip')}
+            className="flex min-h-0 flex-1 flex-col justify-center border-t border-zinc-800/60 bg-black/40 px-5 py-2.5"
           >
             {state.activeLyric ? (
               <div

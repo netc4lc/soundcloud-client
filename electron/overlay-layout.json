@@ -1,0 +1,10 @@
+{
+  "defaultWidth": 560,
+  "minWidth": 380,
+  "maxWidth": 960,
+  "compactHeight": 50,
+  "expandedHeight": 104,
+  "settingsHeight": 52,
+  "windowsPadding": { "x": 12, "top": 8, "bottom": 14 },
+  "defaultPadding": { "x": 0, "top": 0, "bottom": 0 }
+}

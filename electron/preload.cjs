@@ -36,6 +36,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   builtinProxyStatus: () => ipcRenderer.invoke('sc:builtin-proxy-status'),
   relaunchApp: () => ipcRenderer.invoke('sc:relaunch-app'),
 
+  getUpdateStatus: () => ipcRenderer.invoke('sc:get-update-status'),
+  checkForUpdates: () => ipcRenderer.invoke('sc:check-for-updates'),
+  installUpdate: () => ipcRenderer.invoke('sc:install-update'),
+  onUpdateStatusChanged: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('sc:update-status-changed', listener);
+    return () => ipcRenderer.removeListener('sc:update-status-changed', listener);
+  },
+
   sendOverlayState: (state) => ipcRenderer.send('sc:overlay-sync-state', state),
   onOverlayState: (callback) => {
     const listener = (event, state) => callback(state);
@@ -48,14 +57,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('sc:overlay-command', listener);
     return () => ipcRenderer.removeListener('sc:overlay-command', listener);
   },
-  getOverlayBounds: () => ipcRenderer.invoke('sc:get-overlay-bounds'),
-  resizeOverlay: (widthOrPayload, height, newX) => {
-    if (typeof widthOrPayload === 'object') {
-      return ipcRenderer.invoke('sc:resize-overlay', widthOrPayload);
-    }
-    return ipcRenderer.invoke('sc:resize-overlay', widthOrPayload, height, newX);
-  },
-  moveOverlay: (deltaX, deltaY) => ipcRenderer.send('sc:overlay-move', { deltaX, deltaY }),
+  resizeOverlay: (size) => ipcRenderer.invoke('sc:resize-overlay', size),
+  moveOverlay: (deltaX, deltaY) => ipcRenderer.send('sc:overlay-move', deltaX, deltaY),
+  setOverlayPointerCaptured: (captured) => ipcRenderer.send('sc:overlay-pointer-captured', captured),
   restoreMainWindow: () => ipcRenderer.invoke('sc:restore-main-window'),
   toggleOverlay: (show) => ipcRenderer.invoke('sc:toggle-overlay', show),
 

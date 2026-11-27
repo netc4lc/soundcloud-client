@@ -1,7 +1,7 @@
 {
   "name": "soundcloud-client",
   "private": true,
-  "version": "1.0.7",
+  "version": "1.0.8",
   "author": "netc4lc <netc4lc@users.noreply.github.com>",
   "description": "Authentic, high-performance SoundCloud Desktop Client",
   "main": "electron/main.cjs",
@@ -25,6 +25,13 @@
     "appId": "com.soundcloud.desktop",
     "productName": "SoundCloud Desktop",
     "copyright": "Copyright © 2026 SoundCloud Desktop",
+    "artifactName": "SoundCloud-Desktop-${version}-${arch}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "netc4lc",
+      "repo": "soundcloud-client",
+      "private": false
+    },
     "directories": {
       "output": "release"
     },
@@ -64,10 +71,10 @@
       "installerIcon": "resources/icon.ico",
       "uninstallerIcon": "resources/icon.ico",
       "installerHeaderIcon": "resources/icon.ico",
-      "artifactName": "${productName} Setup ${version}.${ext}"
+      "artifactName": "SoundCloud-Desktop-Setup-${version}-${arch}.${ext}"
     },
     "portable": {
-      "artifactName": "${productName} Portable ${version}.${ext}"
+      "artifactName": "SoundCloud-Desktop-Portable-${version}-${arch}.${ext}"
     },
     "mac": {
       "target": [
@@ -88,6 +95,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
+    "electron-updater": "^6.8.11",
     "hls.js": "^1.7.3",
     "lucide-react": "^0.446.0",
     "react": "^18.3.1",
