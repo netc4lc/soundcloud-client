@@ -459,6 +459,8 @@ function createOverlayWindow() {
     title: 'SoundCloud Desktop Island',
     width: overlayWidth,
     height: overlayHeight,
+    minWidth: 320,
+    minHeight: 44,
     x: posX,
     y: posY,
     frame: false,
@@ -466,6 +468,10 @@ function createOverlayWindow() {
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    useContentSize: true,
     movable: true,
     show: false,
     hasShadow: false,
@@ -477,6 +483,8 @@ function createOverlayWindow() {
       webSecurity: false,
     },
   });
+
+  overlayWindow.setMinimumSize(320, 44);
 
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -662,12 +670,15 @@ ipcMain.handle('sc:resize-overlay', (event, payload, legacyHeight, legacyNewX) =
         if (typeof payload.y === 'number') targetY = payload.y;
       }
 
+      overlayWindow.setResizable(true);
+      overlayWindow.setMinimumSize(320, 44);
       overlayWindow.setBounds({
         x: Math.round(targetX),
         y: Math.round(targetY),
-        width: Math.round(width),
-        height: Math.round(height),
+        width: Math.max(320, Math.round(width)),
+        height: Math.max(44, Math.round(height)),
       });
+      overlayWindow.setResizable(false);
     } catch {}
   }
 });

@@ -318,12 +318,13 @@ export default function DesktopOverlay() {
   return (
     <div
       onMouseDown={handleMouseDown}
-      className="w-screen h-screen flex items-center justify-center p-0 m-0 select-none bg-transparent overflow-hidden font-sans cursor-grab active:cursor-grabbing"
+      className="w-screen h-screen flex items-start justify-center p-0 m-0 select-none bg-transparent overflow-hidden font-sans cursor-grab active:cursor-grabbing"
     >
 
       <div
         onMouseDown={handleMouseDown}
-        className={`w-full h-full flex flex-col justify-between overflow-hidden relative border border-zinc-800/80 bg-[#0c0c0e] cursor-grab active:cursor-grabbing shadow-none transition-[border-radius] duration-200 ${
+        style={{ height: `${getTargetHeight(mode, isSettingsOpen)}px` }}
+        className={`w-full flex flex-col justify-between overflow-hidden relative border border-zinc-800/80 bg-[#0c0c0e] cursor-grab active:cursor-grabbing shadow-none transition-[border-radius] duration-200 ${
           shapeStyle === 'pill'
             ? mode === 'compact' && !isSettingsOpen
               ? 'rounded-full'
