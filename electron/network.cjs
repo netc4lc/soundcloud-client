@@ -13,6 +13,7 @@ class BuiltinBypassProxy {
     this.server = null;
     this.port = 8899;
     this.running = false;
+    this.dohEnabled = true;
     this.dnsCache = new Map();
     this.inFlightDns = new Map();
     this.activeSockets = new Set();
@@ -21,6 +22,8 @@ class BuiltinBypassProxy {
   async resolveViaDoH(hostname) {
     if (!hostname) throw new Error('Empty hostname');
     if (netSocket.isIP(hostname)) return hostname;
+
+    if (!this.dohEnabled) return dns.promises.lookup(hostname, { family: 4 }).then(({ address }) => address);
 
     const cached = this.dnsCache.get(hostname);
     if (cached && cached.expiresAt > Date.now()) {
@@ -127,6 +130,7 @@ class BuiltinBypassProxy {
     let remoteSocket = null;
     try {
       const targetIp = await this.resolveViaDoH(hostname);
+      if (clientSocket.destroyed) return;
       remoteSocket = netSocket.connect({ host: targetIp, port });
       remoteSocket.setNoDelay(true);
       remoteSocket.setTimeout(60000);
@@ -193,6 +197,7 @@ class BuiltinBypassProxy {
     try {
       const targetUrl = new URL(clientReq.url);
       const targetIp = await this.resolveViaDoH(targetUrl.hostname);
+      if (clientRes.destroyed) return;
       const headers = { ...clientReq.headers };
       delete headers['proxy-connection'];
       headers.host = targetUrl.host;
@@ -217,6 +222,7 @@ class BuiltinBypassProxy {
         clientRes.end();
       });
       proxyReq.on('timeout', () => proxyReq.destroy());
+      clientRes.on('close', () => proxyReq.destroy());
       clientReq.pipe(proxyReq);
     } catch {
       if (!clientRes.headersSent) clientRes.writeHead(502);
@@ -232,6 +238,10 @@ class BuiltinBypassProxy {
     const tryListen = (port) =>
       new Promise((resolve, reject) => {
         const srv = http.createServer((req, res) => this.handleHttpRequest(req, res));
+        srv.on('connection', (socket) => {
+          this.activeSockets.add(socket);
+          socket.once('close', () => this.activeSockets.delete(socket));
+        });
         srv.on('connect', (req, socket, head) => this.handleConnect(req, socket, head));
         srv.once('error', reject);
         srv.listen(port, '127.0.0.1', () => {
@@ -327,7 +337,8 @@ function detectSystemVpnInterfaces() {
     const lower = name.toLowerCase();
     const hasIpv4 = (addrs || []).some((a) => !a.internal && a.family === 'IPv4');
     if (!hasIpv4) continue;
-    if (vpnKeywords.some((kw) => lower.includes(kw))) {
+    const isLinuxTun = process.platform === 'linux' && fs.existsSync(path.join('/sys/class/net', name, 'tun_flags'));
+    if (isLinuxTun || vpnKeywords.some((kw) => lower.includes(kw))) {
       matched.push(name);
     }
   }

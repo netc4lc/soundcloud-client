@@ -17,7 +17,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center rounded-full transition-all duration-150 active:scale-95 focus:outline-none select-none disabled:opacity-40 disabled:pointer-events-none';
+    'inline-flex shrink-0 items-center justify-center rounded-full transition-all duration-150 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sc-accent select-none disabled:opacity-40 disabled:pointer-events-none';
 
   const sizes = {
     sm: 'w-7 h-7 text-xs',

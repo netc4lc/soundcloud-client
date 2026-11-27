@@ -18,7 +18,6 @@ export const NetworkSettingsPanel: React.FC = () => {
   const { t } = useI18n();
   const [status, setStatus] = useState<NetworkStatus | null>(null);
   const [dohEnabled, setDohEnabled] = useState(true);
-  const [dohRestartRequired, setDohRestartRequired] = useState(false);
   const [proxyInput, setProxyInput] = useState('');
   const [detectedProxies, setDetectedProxies] = useState<any[]>([]);
   const [detecting, setDetecting] = useState(false);
@@ -93,7 +92,7 @@ export const NetworkSettingsPanel: React.FC = () => {
       if (res?.success) {
         setTestResult({
           ok: true,
-          msg: `Соединение с SoundCloud успешно (пинг ${res.latency} мс)`,
+          msg: `Сайт SoundCloud доступен (HTTPS, ${res.latency} мс)`,
         });
       } else {
         setTestResult({
@@ -109,11 +108,21 @@ export const NetworkSettingsPanel: React.FC = () => {
   };
 
   const handleToggleDoh = async () => {
-    const next = !dohEnabled;
-    setDohEnabled(next);
-    if (window.electronAPI?.setDoh) {
-      await window.electronAPI.setDoh(next);
-      setDohRestartRequired(true);
+    if (!window.electronAPI?.setDoh) return;
+    setSwitching(true);
+    setTestResult(null);
+    try {
+      const next = !dohEnabled;
+      const res = await window.electronAPI.setDoh(next);
+      if (res?.success) {
+        setDohEnabled(next);
+        if (res.status) setStatus(res.status);
+      }
+    } catch {
+      await loadAll();
+      setTestResult({ ok: false, msg: 'Не удалось применить настройку DNS.' });
+    } finally {
+      setSwitching(false);
     }
   };
 
@@ -137,12 +146,12 @@ export const NetworkSettingsPanel: React.FC = () => {
             </div>
             <div className="text-[11px] text-sc-text-secondary mt-0.5">
               {currentMode === 'builtin'
-                ? 'Включён встроенный обход — внешний VPN и сторонние прокси не применяются.'
+                ? 'Приложение подключается через встроенный прокси. Системный VPN может оставаться в маршруте.'
                 : currentMode === 'auto'
-                ? 'Автоматический поиск любого активного VPN/прокси на устройстве.'
+                ? 'Приложение ищет локальный прокси и учитывает обнаруженный системный VPN.'
                 : currentMode === 'manual'
                 ? 'Используется вручную заданный прокси.'
-                : 'Прямое подключение без прокси и обхода.'}
+                : 'Приложение использует системную маршрутизацию без прокси Chromium.'}
             </div>
           </div>
         </div>
@@ -214,7 +223,7 @@ export const NetworkSettingsPanel: React.FC = () => {
               {currentMode === 'auto' && <CheckCircle2 size={14} className="text-sc-accent" />}
             </div>
             <p className="text-[11px] text-sc-text-secondary leading-relaxed">
-              Сам находит включённый VPN на устройстве (Clash, v2rayN, sing-box, системный VPN) и работает с ним.
+              Ищет локальный прокси (Clash, v2rayN, sing-box) и поддерживаемые туннельные интерфейсы.
             </p>
           </button>
 
@@ -231,12 +240,12 @@ export const NetworkSettingsPanel: React.FC = () => {
             <div className="flex items-center justify-between mb-1">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <Shield size={14} className="text-emerald-400" />
-                Встроенный обход (без VPN)
+                Встроенный прокси
               </span>
               {currentMode === 'builtin' && <CheckCircle2 size={14} className="text-emerald-400" />}
             </div>
             <p className="text-[11px] text-sc-text-secondary leading-relaxed">
-              Внешний VPN не применяется. DoH DNS + фрагментация TLS ClientHello внутри клиента.
+              Настраивает локальный прокси приложения. Сетевой трафик подчиняется маршрутам ОС.
             </p>
           </button>
 
@@ -280,7 +289,7 @@ export const NetworkSettingsPanel: React.FC = () => {
               {currentMode === 'direct' && <CheckCircle2 size={14} className="text-white" />}
             </div>
             <p className="text-[11px] text-sc-text-secondary leading-relaxed">
-              Чистое прямое подключение к интернету без прокси и встроенного обхода.
+              Chromium подключается напрямую. Системные маршруты и VPN продолжают действовать.
             </p>
           </button>
         </div>
@@ -383,22 +392,11 @@ export const NetworkSettingsPanel: React.FC = () => {
             <span>DNS over HTTPS (DoH)</span>
           </h4>
           <p className="text-[11px] text-sc-text-secondary mt-1 leading-relaxed">
-            Шифрование системных DNS-запросов в движке Chromium для защиты от подмены DNS провайдером.
+            При включении встроенный прокси пробует DoH перед системным DNS. Chromium использует автоматический DoH, когда приложение не обнаруживает VPN.
           </p>
-          {dohRestartRequired && (
-            <div className="flex items-center gap-2 mt-2">
-              <span className="text-[11px] text-amber-400">Требуется перезапуск приложения.</span>
-              <button
-                type="button"
-                onClick={() => window.electronAPI?.relaunchApp?.()}
-                className="text-[11px] px-2 py-0.5 rounded bg-sc-accent text-sc-text-on-accent font-bold"
-              >
-                Перезапустить
-              </button>
-            </div>
-          )}
+
         </div>
-        <Button size="sm" variant={dohEnabled ? 'primary' : 'secondary'} onClick={handleToggleDoh}>
+        <Button size="sm" variant={dohEnabled ? 'primary' : 'secondary'} aria-pressed={dohEnabled} disabled={switching} onClick={handleToggleDoh}>
           {dohEnabled ? 'Включено' : 'Отключено'}
         </Button>
       </div>

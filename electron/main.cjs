@@ -196,14 +196,26 @@ function notifyNetworkStatusChanged() {
   safeSend(mainWindow, 'sc:network-status-changed', activeNetworkStatus);
 }
 
-async function applyNetworkRoute(overrideSettings = null) {
-  const settings = overrideSettings || loadNetworkSettings();
+let networkRouteTask = Promise.resolve();
+let appliedProxyConfig = '';
+let appliedResolverMode = null;
+
+function applyNetworkRoute() {
+  const task = networkRouteTask.then(updateNetworkRoute);
+  networkRouteTask = task.catch(() => {});
+  return task;
+}
+
+async function updateNetworkRoute() {
+  const settings = loadNetworkSettings();
+  const sysVpn = detectSystemVpnInterfaces();
+  builtinBypass.dohEnabled = settings.dohEnabled !== false;
   const mode = settings.mode || 'auto';
   let nextProxyRule = null;
   let routeLabel = 'Direct / System';
   let vpnActive = false;
   let builtinActive = false;
-  let vpnInterfaces = [];
+  const vpnInterfaces = sysVpn.interfaces;
 
   if (mode === 'builtin') {
 
@@ -213,13 +225,9 @@ async function applyNetworkRoute(overrideSettings = null) {
       builtinActive = true;
       routeLabel = `Built-in Bypass (${started.port})`;
     } else {
-      routeLabel = 'Direct (DoH)';
+      routeLabel = 'System route (built-in proxy unavailable)';
     }
   } else {
-    if (builtinBypass.running) {
-      await builtinBypass.stop();
-    }
-
     if (mode === 'manual') {
       const rule = (settings.manualProxy || loadSavedProxy() || '').trim();
       if (rule) {
@@ -240,8 +248,6 @@ async function applyNetworkRoute(overrideSettings = null) {
     } else {
 
       const detected = await detectLocalProxy();
-      const sysVpn = detected.systemVpn || detectSystemVpnInterfaces();
-      vpnInterfaces = sysVpn.interfaces || [];
 
       const savedRule = loadSavedProxy();
       let usableSaved = null;
@@ -276,42 +282,38 @@ async function applyNetworkRoute(overrideSettings = null) {
     }
   }
 
-  currentProxyRule = nextProxyRule;
   const proxyCfg =
     mode === 'direct'
       ? { mode: 'direct' }
       : nextProxyRule
       ? { proxyRules: nextProxyRule, proxyBypassRules: '127.0.0.1,localhost,<local>' }
       : { mode: 'system' };
+  const proxySignature = JSON.stringify(proxyCfg);
+  const resolverMode = settings.dohEnabled && !vpnActive && !sysVpn.hasTunnelVpn ? 'automatic' : 'off';
 
-  try {
-    if (session.defaultSession) await session.defaultSession.setProxy(proxyCfg);
-  } catch {}
-  try {
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.session) {
-      await mainWindow.webContents.session.setProxy(proxyCfg);
-    }
-  } catch {}
+  if (appliedResolverMode !== resolverMode && typeof app.configureHostResolver === 'function') {
+    app.configureHostResolver({
+      enableBuiltInResolver: resolverMode !== 'off',
+      secureDnsMode: resolverMode,
+      ...(resolverMode === 'automatic' ? {
+        secureDnsServers: [
+          'https://cloudflare-dns.com/dns-query',
+          'https://dns.google/dns-query',
+          'https://dns.adguard-dns.com/dns-query',
+        ],
+      } : {}),
+    });
+    await session.defaultSession.clearHostResolverCache();
+    appliedResolverMode = resolverMode;
+  }
 
-  try {
-    if (typeof app.configureHostResolver === 'function') {
-      if (vpnActive) {
-        app.configureHostResolver({ secureDnsMode: 'off' });
-      } else if (settings.dohEnabled !== false) {
-        app.configureHostResolver({
-          enableBuiltInResolver: true,
-          secureDnsMode: 'automatic',
-          secureDnsServers: [
-            'https://cloudflare-dns.com/dns-query',
-            'https://dns.google/dns-query',
-            'https://dns.adguard-dns.com/dns-query',
-          ],
-        });
-      } else {
-        app.configureHostResolver({ secureDnsMode: 'off' });
-      }
-    }
-  } catch {}
+  if (appliedProxyConfig !== proxySignature) {
+    await session.defaultSession.setProxy(proxyCfg);
+    if (appliedProxyConfig) await session.defaultSession.closeAllConnections();
+    appliedProxyConfig = proxySignature;
+  }
+  if (mode !== 'builtin' && builtinBypass.running) await builtinBypass.stop();
+  currentProxyRule = nextProxyRule;
 
   const prevSignature = JSON.stringify(activeNetworkStatus);
   activeNetworkStatus = {
@@ -328,17 +330,6 @@ async function applyNetworkRoute(overrideSettings = null) {
   }
 
   return activeNetworkStatus;
-}
-
-const __netSettings = loadNetworkSettings();
-if (__netSettings.dohEnabled !== false && __netSettings.mode !== 'manual') {
-  try {
-    app.commandLine.appendSwitch('enable-features', 'DnsOverHttps');
-    app.commandLine.appendSwitch(
-      'dns-over-https-templates',
-      'https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.adguard-dns.com/dns-query'
-    );
-  } catch {}
 }
 
 async function fetchSoundCloudClientId(force = false) {
@@ -372,11 +363,15 @@ async function fetchSoundCloudClientId(force = false) {
 }
 
 async function fetchBuffer(url) {
+  const hostname = new URL(url).hostname;
+  const headers = /(^|\.)(soundcloud\.com|sndcdn\.com)$/i.test(hostname)
+    ? DEFAULT_HEADERS
+    : { 'User-Agent': DEFAULT_HEADERS['User-Agent'], Accept: DEFAULT_HEADERS.Accept };
   if (net && typeof net.fetch === 'function') {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18000);
     try {
-      const res = await net.fetch(url, { headers: DEFAULT_HEADERS, signal: controller.signal });
+      const res = await net.fetch(url, { headers, signal: controller.signal });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }
@@ -388,7 +383,7 @@ async function fetchBuffer(url) {
   }
   return new Promise((resolve, reject) => {
     const client = url.startsWith('https') ? https : http;
-    const req = client.get(url, { headers: DEFAULT_HEADERS }, (res) => {
+    const req = client.get(url, { headers }, (res) => {
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         return fetchBuffer(res.headers.location).then(resolve).catch(reject);
       }
@@ -412,59 +407,43 @@ async function fetchText(url) {
   return buf.toString('utf-8');
 }
 
-async function testProxyRule(rule) {
+let networkProbeTask = Promise.resolve();
+
+function testProxyRule(rule) {
+  const task = networkProbeTask.then(() => probeProxyRule(rule));
+  networkProbeTask = task.catch(() => {});
+  return task;
+}
+
+async function probeProxyRule(rule) {
   const start = Date.now();
-  const previousConfig = getSessionProxyConfigForCurrentState();
-  const restorePrevious = async () => {
-    if (session.defaultSession) {
-      try {
-        await session.defaultSession.setProxy(previousConfig);
-      } catch {}
+  const parsed = parseProxyHostPort(rule);
+  if (parsed && (parsed.host === '127.0.0.1' || parsed.host === 'localhost')) {
+    const isPortOpen = await checkTcpPort(parsed.port, parsed.host, 2000);
+    if (!isPortOpen) {
+      return {
+        success: false,
+        error: `Локальный порт ${parsed.host}:${parsed.port} закрыт. Убедитесь, что VPN/прокси-клиент запущен.`,
+      };
     }
-  };
+  }
 
   try {
-    const config =
-      rule && rule.trim()
-        ? { proxyRules: rule.trim(), proxyBypassRules: '127.0.0.1,localhost,<local>' }
-        : { mode: 'system' };
+    const config = rule
+      ? { proxyRules: rule.trim(), proxyBypassRules: '127.0.0.1,localhost,<local>' }
+      : getSessionProxyConfigForCurrentState();
+    const probeSession = session.fromPartition('network-probe', { cache: false });
+    await probeSession.setProxy(config);
+    await probeSession.closeAllConnections();
 
-    const parsed = parseProxyHostPort(rule);
-    if (parsed && (parsed.host === '127.0.0.1' || parsed.host === 'localhost')) {
-      const isPortOpen = await checkTcpPort(parsed.port, parsed.host, 2000);
-      if (!isPortOpen) {
-        return {
-          success: false,
-          error: `Локальный порт ${parsed.host}:${parsed.port} закрыт. Убедитесь, что VPN/прокси-клиент запущен.`,
-        };
-      }
-    }
-
-    if (session.defaultSession) {
-      await session.defaultSession.setProxy(config);
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7000);
-    const testUrl =
-      'https://api-v2.soundcloud.com/charts?kind=trending&limit=1&client_id=' + cachedClientId;
-
-    const res = await net.fetch(testUrl, {
-      method: 'GET',
+    const res = await probeSession.fetch('https://soundcloud.com/', {
       headers: DEFAULT_HEADERS,
-      signal: controller.signal,
+      signal: AbortSignal.timeout(7000),
     });
-    clearTimeout(timeout);
-
-    const latency = Date.now() - start;
-    await restorePrevious();
-
-    if (res.ok) {
-      return { success: true, latency, status: res.status };
-    }
+    await res.body?.cancel();
+    if (res.ok) return { success: true, latency: Date.now() - start, status: res.status };
     return { success: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (err) {
-    await restorePrevious();
     return { success: false, error: err.message };
   }
 }
@@ -592,10 +571,6 @@ function createWindow() {
   });
 
   const distPath = path.join(__dirname, '../dist/index.html');
-  const proxyConfig = currentProxyRule ? { proxyRules: currentProxyRule } : { mode: 'system' };
-  if (mainWindow.webContents.session) {
-    mainWindow.webContents.session.setProxy(proxyConfig).catch(() => {});
-  }
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     console.warn('[Main] Failed to load URL:', validatedURL, errorCode, errorDescription);
@@ -1027,6 +1002,7 @@ ipcMain.handle('sc:sync-session', async () => {
 });
 
 let loginTokenCaptureCallback = null;
+let loginWebContentsId = null;
 
 function installSessionHeaderHooks(targetSession) {
   if (!targetSession) return;
@@ -1034,7 +1010,7 @@ function installSessionHeaderHooks(targetSession) {
   targetSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
     const reqHeaders = { ...details.requestHeaders };
 
-    if (details.url.includes('api-v2.soundcloud.com') && loginTokenCaptureCallback) {
+    if (details.webContentsId === loginWebContentsId && new URL(details.url).hostname === 'api-v2.soundcloud.com' && loginTokenCaptureCallback) {
       const authHeader = reqHeaders['Authorization'] || reqHeaders['authorization'];
       if (authHeader && authHeader.startsWith('OAuth ')) {
         try {
@@ -1124,7 +1100,7 @@ ipcMain.handle('sc:set-proxy', async (event, proxyRule) => {
     saveProxySettings(null);
   }
   saveNetworkSettings(settings);
-  const status = await applyNetworkRoute(settings);
+  const status = await applyNetworkRoute();
   return { success: true, proxy: status.proxyRule, status };
 });
 
@@ -1153,7 +1129,7 @@ ipcMain.handle('sc:set-network-mode', async (event, { mode, manualProxy }) => {
     if (settings.manualProxy) saveProxySettings(settings.manualProxy);
   }
   saveNetworkSettings(settings);
-  const status = await applyNetworkRoute(settings);
+  const status = await applyNetworkRoute();
   return { success: true, status };
 });
 
@@ -1173,11 +1149,8 @@ ipcMain.handle('sc:open-login', async () => {
       },
     });
 
-    const config = getSessionProxyConfigForCurrentState();
-    if (loginWin.webContents.session) {
-      loginWin.webContents.session.setProxy(config).catch(() => {});
-    }
-
+    const loginCookies = loginWin.webContents.session.cookies;
+    loginWebContentsId = loginWin.webContents.id;
     let resolved = false;
 
     loginTokenCaptureCallback = (authHeader, reqUrl) => {
@@ -1202,57 +1175,51 @@ ipcMain.handle('sc:open-login', async () => {
     };
 
     const cookieHandler = (event, cookie) => {
-      if (!resolved && cookie.name === 'oauth_token' && cookie.value) {
+      if (!resolved && cookie.name === 'oauth_token' && cookie.value && /(^|\.)soundcloud\.com$/i.test(cookie.domain || '')) {
         resolved = true;
         loginTokenCaptureCallback = null;
-        loginWin.webContents.session.cookies.removeListener('changed', cookieHandler);
+        loginCookies.removeListener('changed', cookieHandler);
         setTimeout(() => {
           if (!loginWin.isDestroyed()) loginWin.close();
         }, 800);
         resolve({ success: true, token: cookie.value, clientId: cachedClientId });
       }
     };
-    loginWin.webContents.session.cookies.on('changed', cookieHandler);
+    loginCookies.on('changed', cookieHandler);
 
-    loginWin.webContents.on('did-fail-load', (event, errorCode) => {
-      if (resolved || errorCode === -3) return;
-      const html = `<!DOCTYPE html>
-<html>
-<head>
+    loginWin.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+      if (resolved || !isMainFrame || errorCode === -3) return;
+      const html = `<!doctype html>
+<html lang="ru">
 <meta charset="utf-8">
+<title>Вход в SoundCloud</title>
 <style>
-body { background: #121212; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 24px; text-align: center; box-sizing: border-box; }
-h2 { font-size: 19px; font-weight: 700; margin-bottom: 8px; color: #ff5500; }
-p { font-size: 13px; color: #aaa; line-height: 1.6; max-width: 420px; margin: 8px 0; }
-.card { background: #1c1c1c; border: 1px solid #333; border-radius: 8px; padding: 14px 16px; font-size: 12px; color: #ccc; margin: 16px 0; text-align: left; max-width: 420px; }
-.card code { background: #2a2a2a; color: #ff8533; padding: 2px 6px; border-radius: 4px; }
-.btn { background: #ff5500; color: #fff; border: none; border-radius: 6px; padding: 10px 22px; font-weight: 700; font-size: 13px; cursor: pointer; margin-top: 10px; }
-.btn:hover { background: #ff4400; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #17171c; color: #fff; font: 15px system-ui, sans-serif; }
+  main { max-width: 32ch; padding: 24px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+  p { color: #a3a3b2; margin: 0 0 20px; line-height: 1.5; }
+  a { color: #ffa373; text-underline-offset: 4px; }
 </style>
-</head>
-<body>
-<h2>SoundCloud Недоступен (Offline)</h2>
-<p>Не удалось загрузить страницу входа. Закройте окно и включите «Встроенный обход» или запустите ваш VPN в настройках сети.</p>
-<div class="card">
-<strong>Текущий маршрут:</strong> <code>${activeNetworkStatus.routeLabel}</code><br><br>
-Если используете Clash Verge / v2rayN — переключите режим на <code>Rule</code> или <code>Global</code>, либо выберите <code>Встроенный обход</code> в окне входа.
-</div>
-<button class="btn" onclick="location.href='https://soundcloud.com/signin'">Повторить загрузку</button>
-</body>
+<main>
+  <h1>Страница входа недоступна</h1>
+  <p>Проверьте подключение. Настройки сети находятся в окне приложения.</p>
+  <a href="https://soundcloud.com/signin">Повторить загрузку</a>
+</main>
 </html>`;
-      loginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      loginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
     });
 
     loginWin.on('closed', () => {
+      loginWebContentsId = null;
       loginTokenCaptureCallback = null;
-      loginWin.webContents.session.cookies.removeListener('changed', cookieHandler);
+      loginCookies.removeListener('changed', cookieHandler);
       if (!resolved) {
         resolved = true;
         resolve({ success: false, error: 'User closed the window' });
       }
     });
 
-    loginWin.loadURL('https://soundcloud.com/signin');
+    loginWin.loadURL('https://soundcloud.com/signin').catch(() => {});
   });
 });
 
@@ -1273,8 +1240,8 @@ ipcMain.handle('sc:download-track', async (event, trackData) => {
       targetFile = path.resolve(getDownloadsPath(), `${sanitizedTitle}.${ext}`);
     }
 
-    if (!targetFile.endsWith(`.${ext}`)) {
-      targetFile = `${targetFile}.${ext}`;
+    if (!targetFile.toLowerCase().endsWith(`.${ext}`)) {
+      targetFile = `${targetFile.replace(/\.(?:m4a|mp3)$/i, '')}.${ext}`;
     }
 
     const targetDir = path.dirname(targetFile);
@@ -1288,10 +1255,11 @@ ipcMain.handle('sc:download-track', async (event, trackData) => {
       const segmentUrls = [];
 
       for (const line of lines) {
-        if (line.startsWith('#EXT-X-MAP:URI="')) {
-          segmentUrls.push(line.slice(16, -1));
+        if (line.startsWith('#EXT-X-MAP:')) {
+          const uri = line.match(/(?:^|[:,])URI="([^"]+)"/)?.[1];
+          if (uri) segmentUrls.push(new URL(uri, streamUrl).href);
         } else if (line && !line.startsWith('#')) {
-          segmentUrls.push(line);
+          segmentUrls.push(new URL(line, streamUrl).href);
         }
       }
 
@@ -1324,11 +1292,12 @@ ipcMain.handle('sc:open-downloads-folder', () => {
 });
 
 ipcMain.handle('sc:get-network-settings', () => loadNetworkSettings());
-ipcMain.handle('sc:set-doh', (event, enabled) => {
+ipcMain.handle('sc:set-doh', async (event, enabled) => {
   const settings = loadNetworkSettings();
   settings.dohEnabled = !!enabled;
   saveNetworkSettings(settings);
-  return { success: true, requiresRestart: true };
+  const status = await applyNetworkRoute();
+  return { success: true, requiresRestart: false, status };
 });
 
 ipcMain.handle('sc:builtin-proxy-start', async (event, port) => {
@@ -1337,7 +1306,7 @@ ipcMain.handle('sc:builtin-proxy-start', async (event, port) => {
   settings.builtinProxyEnabled = true;
   if (port && Number(port) > 0) settings.builtinProxyPort = Number(port);
   saveNetworkSettings(settings);
-  const status = await applyNetworkRoute(settings);
+  const status = await applyNetworkRoute();
   const bStatus = builtinBypass.getStatus();
   return { success: bStatus.running, port: bStatus.port, proxy: bStatus.proxy, status };
 });
@@ -1347,7 +1316,7 @@ ipcMain.handle('sc:builtin-proxy-stop', async () => {
   settings.mode = 'auto';
   settings.builtinProxyEnabled = false;
   saveNetworkSettings(settings);
-  const status = await applyNetworkRoute(settings);
+  const status = await applyNetworkRoute();
   return { success: true, status };
 });
 
@@ -1408,7 +1377,7 @@ app.whenReady().then(async () => {
     setInterval(() => {
       const settings = loadNetworkSettings();
       if (settings.mode === 'auto' && mainWindow && !mainWindow.isDestroyed()) {
-        applyNetworkRoute(settings).catch(() => {});
+        applyNetworkRoute().catch(() => {});
       }
     }, 20000);
 

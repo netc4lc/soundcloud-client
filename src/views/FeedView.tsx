@@ -313,11 +313,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                       }`}
                     >
-                      <div className="w-11 h-11 rounded-full bg-sc-accent flex items-center justify-center shadow-lg">
+                      <div className="w-11 h-11 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-lg">
                         {isTrackPlaying ? (
-                          <Pause size={18} fill="white" className="text-white" />
+                          <Pause size={18} fill="currentColor" />
                         ) : (
-                          <Play size={18} fill="white" className="text-white ml-0.5" />
+                          <Play size={18} fill="currentColor" className="ml-0.5" />
                         )}
                       </div>
                     </div>
@@ -331,9 +331,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           className="w-9 h-9 rounded-full bg-sc-accent hover:bg-sc-accent-hover flex items-center justify-center text-sc-text-on-accent shrink-0 shadow-md active:scale-95 transition-transform"
                         >
                           {isTrackPlaying ? (
-                            <Pause size={16} fill="white" />
+                            <Pause size={16} fill="currentColor" />
                           ) : (
-                            <Play size={16} fill="white" className="ml-0.5" />
+                            <Play size={16} fill="currentColor" className="ml-0.5" />
                           )}
                         </button>
                         <div className="min-w-0">

@@ -264,11 +264,11 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
             title={isPlaying ? t('pause') : t('play')}
           >
             {isBuffering ? (
-              <Loader2 size={18} className="animate-spin text-white" />
+              <Loader2 size={18} className="animate-spin" />
             ) : isPlaying ? (
-              <Pause size={18} fill="white" />
+              <Pause size={18} fill="currentColor" />
             ) : (
-              <Play size={18} fill="white" className="ml-0.5" />
+              <Play size={18} fill="currentColor" className="ml-0.5" />
             )}
           </button>
           <button

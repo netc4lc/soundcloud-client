@@ -5,6 +5,7 @@ import { soundcloudApi } from '@/services/api';
 import { useI18n } from '@/services/i18n';
 import { Play, Heart, Clock, ListMusic, Disc3, Loader2, ArrowLeft, Users, Plus, BadgeCheck } from 'lucide-react';
 import TrackList from './TrackList';
+import { Button, IconButton } from './ui';
 
 interface LibraryViewProps {
   currentTrackId: number | null;
@@ -13,7 +14,7 @@ interface LibraryViewProps {
   onTrackPlay: (track: Track, list?: Track[]) => void;
   onLikeToggle: (id: number) => void;
   onDownload: (id: number) => void;
-  onSelectPlaylist: (playlist: Playlist) => void;
+  onPlayAll: (tracks: Track[]) => void;
   onOpenComments?: (track: Track) => void;
 }
 
@@ -24,7 +25,7 @@ export default function LibraryView({
   onTrackPlay,
   onLikeToggle,
   onDownload,
-  onSelectPlaylist,
+  onPlayAll,
   onOpenComments,
 }: LibraryViewProps) {
   const { t } = useI18n();
@@ -98,15 +99,49 @@ export default function LibraryView({
     };
   }, []);
 
-  const handlePlaylistClick = (p: Playlist) => {
-    setSelectedPlaylistView(p);
-  };
+  const renderPlaylistCard = (playlist: Playlist) => (
+    <div
+      key={playlist.id}
+      className="group relative rounded-sc border border-sc-border bg-sc-surface p-3.5 shadow-lg transition-all hover:-translate-y-1 hover:border-sc-accent hover:bg-sc-hover"
+    >
+      <div className="relative mb-3 aspect-square overflow-hidden rounded-sc border border-sc-border">
+        <img
+          src={playlist.artwork || undefined}
+          alt=""
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+        />
+        {playlist.tracks.length > 0 && (
+          <>
+            <div className="pointer-events-none absolute inset-0 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+            <IconButton
+              type="button"
+              variant="accent"
+              size="lg"
+              aria-label={`${t('playAll')}: ${playlist.title}`}
+              onClick={() => onPlayAll(playlist.tracks)}
+              className="absolute inset-0 z-10 m-auto h-12 w-12 shadow-xl opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto"
+            >
+              <Play size={20} fill="currentColor" className="ml-0.5" />
+            </IconButton>
+          </>
+        )}
+      </div>
 
-  const handlePlayEntirePlaylist = (p: Playlist) => {
-    if (p.tracks.length > 0) {
-      onSelectPlaylist(p);
-    }
-  };
+      <h4 className="text-sm font-bold text-white">
+        <button
+          type="button"
+          onClick={() => setSelectedPlaylistView(playlist)}
+          className="block w-full truncate rounded-sm text-left after:absolute after:inset-0 after:cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-sc-accent"
+        >
+          {playlist.title}
+        </button>
+      </h4>
+      <p className="mt-0.5 truncate text-xs text-sc-text-secondary">{playlist.artist}</p>
+      <span className="mt-2 inline-block text-[11px] font-medium text-sc-accent">
+        {playlist.tracks.length} {t('tracksCount')}
+      </span>
+    </div>
+  );
 
   if (selectedPlaylistView) {
     return (
@@ -137,13 +172,15 @@ export default function LibraryView({
             </p>
 
             <div className="flex items-center gap-3">
-              <button
-                onClick={() => handlePlayEntirePlaylist(selectedPlaylistView)}
-                className="flex items-center gap-2 rounded-sc bg-sc-accent px-6 py-2.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
+              <Button
+                type="button"
+                onClick={() => onPlayAll(selectedPlaylistView.tracks)}
+                disabled={selectedPlaylistView.tracks.length === 0}
+                icon={<Play size={16} fill="currentColor" />}
+                className="rounded-sc px-6 py-2.5 shadow-lg shadow-sc-accent/25"
               >
-                <Play size={16} fill="white" />
                 {t('playAll')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -173,56 +210,66 @@ export default function LibraryView({
           {t('librarySubtitle')}
         </p>
 
-        <div className="flex items-center gap-2 mt-6">
+        <div className="mt-6 flex flex-wrap items-center gap-2">
           <button
+            type="button"
+            aria-pressed={tab === 'overview'}
             onClick={() => setTab('overview')}
-            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all ${
               tab === 'overview'
-                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
-                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+                ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
+                : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
             {t('overviewTab')}
           </button>
           <button
+            type="button"
+            aria-pressed={tab === 'playlists'}
             onClick={() => setTab('playlists')}
-            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'playlists'
-                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
-                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+                ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
+                : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
             <ListMusic size={13} />
             {t('playlistsTab')} ({playlists.length})
           </button>
           <button
+            type="button"
+            aria-pressed={tab === 'likes'}
             onClick={() => setTab('likes')}
-            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'likes'
-                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
-                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+                ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
+                : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
             <Heart size={13} />
             {t('likedTab')} ({likes.length})
           </button>
           <button
+            type="button"
+            aria-pressed={tab === 'following'}
             onClick={() => setTab('following')}
-            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'following'
-                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
-                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+                ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
+                : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
             <Users size={13} />
             {t('followingArtists')} ({following.length})
           </button>
           <button
+            type="button"
+            aria-pressed={tab === 'history'}
             onClick={() => setTab('history')}
-            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'history'
-                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
-                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+                ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
+                : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
             <Clock size={13} />
@@ -244,50 +291,21 @@ export default function LibraryView({
               {t('featuredPlaylists')}
             </h2>
 
-            <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2">
+            <form onSubmit={handleCreatePlaylist} className="flex min-w-0 items-center gap-2">
               <input
                 type="text"
                 value={newPlaylistTitle}
                 onChange={(e) => setNewPlaylistTitle(e.target.value)}
                 placeholder="Новый плейлист..."
-                className="rounded-sc border border-sc-border bg-sc-surface px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
+                className="min-w-0 rounded-sc border border-sc-border bg-sc-surface px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
               />
-              <button
-                type="submit"
-                className="flex items-center gap-1 rounded-sc bg-sc-accent px-3 py-1.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors"
-              >
-                <Plus size={13} />
-                <span>Создать</span>
-              </button>
+              <Button type="submit" size="sm" icon={<Plus size={13} />} className="rounded-sc">
+                Создать
+              </Button>
             </form>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
-            {playlists.map((p) => (
-              <div
-                key={p.id}
-                onClick={() => handlePlaylistClick(p)}
-                className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3.5 transition-all hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-1 shadow-lg"
-              >
-                <div className="relative aspect-square rounded-sc overflow-hidden mb-3 border border-sc-border">
-                  <img
-                    src={p.artwork}
-                    alt={p.title}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="h-12 w-12 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
-                      <Play size={20} fill="currentColor" className="ml-0.5" />
-                    </div>
-                  </div>
-                </div>
-
-                <h4 className="text-sm font-bold text-white truncate">{p.title}</h4>
-                <p className="text-xs text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
-                <span className="text-[11px] text-sc-accent mt-2 inline-block font-medium">
-                  {p.tracks.length} {t('tracksCount')}
-                </span>
-              </div>
-            ))}
+            {playlists.map(renderPlaylistCard)}
           </div>
         </div>
       ) : tab === 'likes' ? (
@@ -397,32 +415,7 @@ export default function LibraryView({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
-              {playlists.slice(0, 5).map((p) => (
-                <div
-                  key={p.id}
-                  onClick={() => handlePlaylistClick(p)}
-                  className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3.5 transition-all hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-1 shadow-lg"
-                >
-                  <div className="relative aspect-square rounded-sc overflow-hidden mb-3 border border-sc-border">
-                    <img
-                      src={p.artwork}
-                      alt={p.title}
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div className="h-12 w-12 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
-                        <Play size={20} fill="currentColor" className="ml-0.5" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <h4 className="text-sm font-bold text-white truncate">{p.title}</h4>
-                  <p className="text-xs text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
-                  <span className="text-[11px] text-sc-accent mt-2 inline-block font-medium">
-                    {p.tracks.length} {t('tracksCount')}
-                  </span>
-                </div>
-              ))}
+              {playlists.slice(0, 5).map(renderPlaylistCard)}
             </div>
           </section>
 

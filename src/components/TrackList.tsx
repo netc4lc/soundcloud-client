@@ -1,9 +1,11 @@
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Play, Pause, Heart, Download, Loader2, MessageSquare } from 'lucide-react';
 import { Track } from '@/types';
 import { formatTime, formatRelativeTime } from '@/services/utils';
 import { useI18n } from '@/services/i18n';
 import { TrackActionMenu } from './TrackActionMenu';
+
+const trackColumns = 'grid grid-cols-[28px_minmax(0,1fr)_6rem_28px] items-center gap-2 md:grid-cols-[28px_minmax(0,1fr)_3.5rem_6rem_28px] xl:grid-cols-[28px_minmax(0,1fr)_minmax(5rem,0.35fr)_4rem_4.5rem_6rem_28px] xl:gap-4';
 
 interface TrackListProps {
   tracks: Track[];
@@ -30,18 +32,17 @@ export default function TrackList({
   loading = false,
   onRetry,
 }: TrackListProps) {
-  const navigate = useNavigate();
   const { t } = useI18n();
 
   return (
-    <div className="px-8 pb-32">
-      <div className="grid grid-cols-[28px_1fr_160px_70px_100px_130px_30px] items-center gap-4 border-b border-sc-border pb-2 text-xs font-semibold uppercase tracking-wider text-sc-text-secondary select-none">
+    <div className="px-1 pb-32 sm:px-4 lg:px-8">
+      <div className={`${trackColumns} select-none border-b border-sc-border pb-2 text-xs font-semibold uppercase tracking-wider text-sc-text-secondary`}>
         <span className="text-center">#</span>
         <span className="min-w-0 truncate">{t('colTitle')}</span>
-        <span className="min-w-0 truncate">{t('colArtist')}</span>
-        <span className="text-right">{t('colDuration')}</span>
-        <span className="text-right truncate">{t('colPlays')}</span>
-        <span className="text-center">{t('colActions')}</span>
+        <span className="hidden truncate xl:block">{t('colArtist')}</span>
+        <span className="hidden truncate text-right md:block">{t('colDuration')}</span>
+        <span className="hidden truncate text-right xl:block">{t('colPlays')}</span>
+        <span className="truncate text-center">{t('colActions')}</span>
         <span></span>
       </div>
 
@@ -50,16 +51,16 @@ export default function TrackList({
           {Array.from({ length: 8 }).map((_, i) => (
             <div
               key={i}
-              className="grid grid-cols-[28px_1fr_160px_70px_100px_130px_30px] items-center gap-4 py-3 animate-pulse"
+              className={`${trackColumns} animate-pulse py-3`}
             >
               <div className="h-4 w-4 bg-sc-surface-2 rounded mx-auto" />
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-10 w-10 bg-sc-surface-2 rounded-sc shrink-0" />
                 <div className="h-4 w-48 bg-sc-surface-2 rounded" />
               </div>
-              <div className="h-3 w-28 bg-sc-surface-2 rounded" />
-              <div className="h-3 w-12 bg-sc-surface-2 rounded ml-auto" />
-              <div className="h-3 w-16 bg-sc-surface-2 rounded ml-auto" />
+              <div className="hidden h-3 max-w-28 rounded bg-sc-surface-2 xl:block" />
+              <div className="ml-auto hidden h-3 w-12 rounded bg-sc-surface-2 md:block" />
+              <div className="ml-auto hidden h-3 w-16 rounded bg-sc-surface-2 xl:block" />
               <div className="h-4 w-14 bg-sc-surface-2 rounded mx-auto" />
               <div />
             </div>
@@ -88,25 +89,23 @@ export default function TrackList({
           return (
             <div
               key={track.id}
-              className={`group grid grid-cols-[28px_1fr_160px_70px_100px_130px_30px] items-center gap-4 rounded-sc py-2.5 transition-colors hover:bg-sc-hover select-none ${
+              className={`group ${trackColumns} rounded-sc py-2.5 transition-colors hover:bg-sc-hover select-none ${
                 isCurrent ? 'bg-sc-surface-2' : ''
               }`}
             >
-              <div className="flex items-center justify-center">
-                <span className={`text-sm group-hover:hidden ${isCurrent ? 'text-sc-accent font-bold' : 'text-sc-text-secondary'}`}>
-                  {showPlay ? <Pause size={14} fill="var(--sc-accent)" /> : index + 1}
+              <button
+                type="button"
+                aria-label={`${t(showPlay ? 'pause' : 'play')}: ${track.title}`}
+                onClick={() => onTrackPlay(track, tracks)}
+                className="grid h-7 w-7 place-items-center rounded-full text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sc-accent"
+              >
+                <span aria-hidden="true" className={`row-start-1 col-start-1 text-sm group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0 ${isCurrent ? 'font-bold text-sc-accent' : 'text-sc-text-secondary'}`}>
+                  {showPlay ? <Pause size={14} fill="currentColor" /> : index + 1}
                 </span>
-                <button
-                  onClick={() => onTrackPlay(track, tracks)}
-                  className="hidden group-hover:flex items-center justify-center text-white"
-                >
-                  {showPlay ? (
-                    <Pause size={14} fill="white" />
-                  ) : (
-                    <Play size={14} fill="white" className="ml-0.5" />
-                  )}
-                </button>
-              </div>
+                <span aria-hidden="true" className="row-start-1 col-start-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                  {showPlay ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
+                </span>
+              </button>
 
               <div className="flex items-center gap-3 min-w-0">
                 <img
@@ -116,12 +115,20 @@ export default function TrackList({
                   loading="lazy"
                 />
                 <div className="min-w-0 flex-1">
-                  <h4
-                    onClick={() => navigate(`/tracks/${track.id}`)}
-                    className={`text-sm font-semibold truncate cursor-pointer hover:underline ${isCurrent ? 'text-sc-accent font-bold' : 'text-white'}`}
-                  >
-                    {track.title}
+                  <h4>
+                    <Link
+                      to={`/tracks/${track.id}`}
+                      className={`block truncate text-sm font-semibold hover:underline ${isCurrent ? 'font-bold text-sc-accent' : 'text-white'}`}
+                    >
+                      {track.title}
+                    </Link>
                   </h4>
+                  <Link
+                    to={`/artist/${encodeURIComponent(track.artist)}`}
+                    className="block truncate text-xs text-sc-text-secondary hover:text-white hover:underline xl:hidden"
+                  >
+                    {track.artist}
+                  </Link>
                   {(track.created_at || track.display_date) && (
                     <p className="text-[11px] text-sc-text-secondary truncate">
                       {formatRelativeTime(track.created_at || track.display_date)}
@@ -130,20 +137,18 @@ export default function TrackList({
                 </div>
               </div>
 
-              <div className="min-w-0">
-                <span
-                  onClick={() => navigate(`/artist/${encodeURIComponent(track.artist)}`)}
-                  className="text-xs text-sc-text-secondary hover:text-white hover:underline cursor-pointer truncate block"
-                >
-                  {track.artist}
-                </span>
-              </div>
+              <Link
+                to={`/artist/${encodeURIComponent(track.artist)}`}
+                className="hidden truncate text-xs text-sc-text-secondary hover:text-white hover:underline xl:block"
+              >
+                {track.artist}
+              </Link>
 
-              <div className="text-right text-xs text-sc-text-secondary font-mono">
+              <div className="hidden text-right font-mono text-xs text-sc-text-secondary md:block">
                 {formatTime(track.duration)}
               </div>
 
-              <div className="text-right text-xs text-sc-accent font-semibold font-mono">
+              <div className="hidden text-right font-mono text-xs font-semibold text-sc-accent xl:block">
                 {track.plays || '-'}
               </div>
 

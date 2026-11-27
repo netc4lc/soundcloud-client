@@ -675,17 +675,22 @@ function AppContent() {
     }
   };
 
-  const handlePlayAll = () => {
+  const handlePlayAll = (playlistTracks: Track[]) => {
+    const firstTrack = playlistTracks[0];
+    if (!firstTrack) return;
+
     if (!authService.isAuthenticated()) {
       setIsLoginModalOpen(true);
       addToast(t('authRequired'), 'error');
       return;
     }
-    if (tracks.length === 0) return;
-    queueService.play(tracks[0], tracks);
-    setCurrentTrack(tracks[0]);
-    setDuration(tracks[0].duration);
-    audioService.playTrack(tracks[0]);
+    setTracks(playlistTracks);
+    queueService.play(firstTrack, playlistTracks);
+    setCurrentTrack(firstTrack);
+    setDuration(firstTrack.duration || 0);
+    setProgress(0);
+    setCurrentTime(0);
+    audioService.playTrack(firstTrack);
   };
 
   const handleDownloadAll = async () => {
@@ -877,7 +882,7 @@ function AppContent() {
                 onTrackPlay={(t, l) => handleTrackPlay(t, l)}
                 onLikeToggle={handleLikeToggle}
                 onDownload={handleDownload}
-                onSelectPlaylist={handleSelectPlaylist}
+                onPlayAll={handlePlayAll}
                 onOpenComments={handleOpenCommentsModal}
               />
             }

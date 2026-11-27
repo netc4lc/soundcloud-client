@@ -149,7 +149,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                 onClick={() => onTrackPlay(playlist.tracks[0], playlist.tracks)}
                 className="inline-flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 active:scale-95"
               >
-                <Play size={16} fill="white" />
+                <Play size={16} fill="currentColor" />
                 {t('playAll')}
               </button>
             )}

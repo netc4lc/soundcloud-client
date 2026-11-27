@@ -266,7 +266,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                 onClick={handlePlayAll}
                 className="rounded-sc bg-sc-accent px-5 py-2.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-lg shadow-sc-accent/25"
               >
-                <Play size={15} fill="white" />
+                <Play size={15} fill="currentColor" />
                 {t('playAll')}
               </button>
             )}
@@ -416,8 +416,8 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   </div>
                 )}
                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="h-10 w-10 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
-                    <Play size={16} fill="white" className="ml-0.5 text-white" />
+                  <div className="h-10 w-10 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
+                    <Play size={16} fill="currentColor" className="ml-0.5" />
                   </div>
                 </div>
               </div>

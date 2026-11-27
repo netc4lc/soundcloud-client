@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
-import { X, Cloud, Key, Check, LogOut, ShieldCheck, RefreshCw, Lock, Globe, Shield } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { ArrowUpRight, ChevronDown, X } from 'lucide-react';
 import { authService } from '@/services/auth';
 import { soundcloudApi } from '@/services/api';
 import { useI18n } from '@/services/i18n';
 import { NetworkStatus } from '@/types';
+import { Button, IconButton } from './ui';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -14,9 +15,10 @@ interface LoginModalProps {
 
 export default function LoginModal({ isOpen, onClose, onLoginSuccess, required = false }: LoginModalProps) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const session = authService.getSession();
   const [token, setToken] = useState(session.oauthToken || '');
-  const [clientId, setClientId] = useState(session.clientId || '');
+  const [clientId, setClientId] = useState('');
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
@@ -47,19 +49,19 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
         setNetworkStatus(res.status);
       }
     } catch {
+      setError(t('loginNetworkError'));
     } finally {
       setSwitchingNetwork(false);
     }
   };
 
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !required) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, required]);
+    const dialog = dialogRef.current;
+    if (!isOpen || !dialog) return;
+    dialog.showModal();
+    dialog.querySelector('h2')?.focus();
+    return () => dialog.close();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -84,7 +86,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
         setLoading(false);
       }
     } else {
-      setError('Официальное окно входа доступно в настольном приложении.');
+      setError(t('loginDesktopOnly'));
     }
   };
 
@@ -109,20 +111,27 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
   };
 
   const handleManualSave = async () => {
-    if (!token.trim()) {
-      setError('Введите действительный токен авторизации SoundCloud (OAuth Token).');
+    const cleanToken = token.trim().replace(/^OAuth\s+/i, '').trim();
+    if (!cleanToken) {
+      setError(t('loginTokenRequired'));
       return;
     }
     setLoading(true);
     setError('');
     try {
-      authService.setSession(token, clientId);
-      const user = await soundcloudApi.getCurrentUser();
-      if (user) authService.setUser(user);
+      const { user, unauthorized } = await soundcloudApi.validateCurrentSession({
+        token: cleanToken,
+        clientId: clientId.trim(),
+      });
+      if (!user) {
+        setError(t(unauthorized ? 'loginTokenInvalid' : 'loginTokenUnverified'));
+        return;
+      }
+      authService.setSession(cleanToken, clientId.trim(), user);
       onLoginSuccess();
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Неверный токен авторизации.');
+    } catch {
+      setError(t('loginTokenUnverified'));
     } finally {
       setLoading(false);
     }
@@ -134,205 +143,169 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
   };
 
   const isAuth = authService.isAuthenticated();
+  const busy = loading || syncing || switchingNetwork;
+  const inputClass = 'w-full rounded-sc border border-sc-border bg-sc-bg px-3 py-2.5 text-sm text-white focus:border-sc-accent focus:outline-none';
 
   return (
-    <div
-      onClick={() => {
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="soundcloud-login-title"
+      aria-describedby={isAuth ? undefined : 'soundcloud-login-description'}
+      onCancel={(event) => {
+        event.preventDefault();
         if (!required) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xl p-4 animate-fade-in select-none"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-sc-card border border-sc-border-strong bg-sc-surface p-6 text-white shadow-2xl backdrop:bg-black/70 sm:p-8"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-md rounded-sc-modal border border-sc-border-strong bg-sc-bg/95 p-6 shadow-2xl text-white sc-glass"
-      >
-        {!required && (
-          <button
-            onClick={onClose}
-            className="absolute right-4 top-4 text-sc-text-secondary hover:text-white transition-colors p-1.5 rounded-full hover:bg-sc-hover"
-            title={t('cancel')}
-          >
-            <X size={18} />
-          </button>
-        )}
+      {!required && (
+        <IconButton
+          type="button"
+          size="sm"
+          onClick={onClose}
+          aria-label={t('cancel')}
+          className="absolute right-3 top-3"
+        >
+          <X size={17} />
+        </IconButton>
+      )}
 
-        <div className="flex items-center gap-3.5 mb-5">
-          <div className="w-12 h-12 rounded-sc-card bg-sc-accent flex items-center justify-center shadow-lg shadow-sc-accent/25 shrink-0">
-            <Cloud size={28} className="text-white" fill="white" />
-          </div>
-          <div>
-            <h2 className="text-lg font-extrabold tracking-tight text-white">{t('loginToSoundCloud')}</h2>
-            <p className="text-xs text-sc-text-secondary mt-0.5">
-              {t('loginDescription')}
-            </p>
-          </div>
-        </div>
-
-        {isAuth && (
-          <div className="mb-4 rounded-sc-card bg-emerald-950/40 border border-emerald-800/60 p-3.5 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-                <Check size={14} />
-              </div>
-              <span className="text-xs text-emerald-300">
-                {t('authorizedAs')} <strong className="text-white">{session.user?.username || 'SoundCloud User'}</strong>
-              </span>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-1 text-xs text-red-400 hover:text-red-300 font-medium px-2 py-1 rounded-full hover:bg-white/5 transition-colors"
-            >
-              <LogOut size={13} />
-              <span>{t('logout')}</span>
-            </button>
-          </div>
-        )}
-
-        {!isAuth && (
-          <div className="mb-4 rounded-sc-card bg-sc-accent/10 border border-sc-accent/30 p-3.5 flex items-start gap-2.5 text-xs">
-            <Lock size={15} className="text-sc-accent shrink-0 mt-0.5" />
-            <div className="text-sc-text-secondary leading-snug">
-              {t('loginNotice')}
-            </div>
-          </div>
-        )}
-
-        {networkStatus && (
-          <div className="mb-4 rounded-sc-card bg-sc-surface border border-sc-border p-3 text-xs space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <ShieldCheck
-                  size={15}
-                  className={
-                    networkStatus.builtinActive || networkStatus.vpnActive
-                      ? 'text-emerald-400 shrink-0'
-                      : 'text-sc-text-tertiary shrink-0'
-                  }
-                />
-                <span className="text-white font-medium truncate">
-                  {t('connectionRoute')}: {networkStatus.routeLabel}
-                </span>
-              </div>
-              {switchingNetwork && <RefreshCw size={12} className="animate-spin text-sc-accent shrink-0" />}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={switchingNetwork}
-                onClick={() => handleSwitchNetworkMode('auto')}
-                className={`flex items-center justify-center gap-1.5 rounded-sc py-1.5 px-2 text-[11px] font-semibold border transition-colors ${
-                  networkStatus.mode === 'auto'
-                    ? 'bg-sc-accent/20 border-sc-accent text-white'
-                    : 'bg-sc-surface-2/60 border-sc-border text-sc-text-secondary hover:text-white'
-                }`}
-              >
-                <Globe size={12} />
-                <span>Авто-VPN / Прокси</span>
-              </button>
-              <button
-                type="button"
-                disabled={switchingNetwork}
-                onClick={() => handleSwitchNetworkMode('builtin')}
-                className={`flex items-center justify-center gap-1.5 rounded-sc py-1.5 px-2 text-[11px] font-semibold border transition-colors ${
-                  networkStatus.mode === 'builtin'
-                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                    : 'bg-sc-surface-2/60 border-sc-border text-sc-text-secondary hover:text-white'
-                }`}
-              >
-                <Shield size={12} />
-                <span>Встроенный обход</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-3">
-          <button
+      <h2 id="soundcloud-login-title" tabIndex={-1} className="pr-6 text-xl font-semibold tracking-tight focus:outline-none">
+        {t(isAuth ? 'loginAccountTitle' : 'loginToSoundCloud')}
+      </h2>
+      {isAuth ? (
+        <>
+          <p className="mt-2 break-words text-sm text-sc-text-secondary">
+            {t('authorizedAs')} <strong className="font-semibold text-white">{session.user?.username || 'SoundCloud'}</strong>
+          </p>
+          <Button type="button" variant="secondary" onClick={handleLogout} className="mt-5 rounded-sc">
+            {t('logout')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <p id="soundcloud-login-description" className="mt-2 max-w-[32ch] text-sm leading-relaxed text-sc-text-secondary">
+            {t('loginDescription')}
+          </p>
+          <Button
+            type="button"
             onClick={handleBrowserLogin}
-            disabled={loading || syncing}
-            className="w-full flex items-center justify-center gap-2.5 rounded-full bg-sc-accent hover:bg-sc-accent-hover active:scale-[0.98] py-3 px-4 text-sm font-bold text-sc-text-on-accent transition-all disabled:opacity-50 shadow-lg shadow-sc-accent/25"
+            disabled={busy}
+            loading={loading && !showManual}
+            className="mt-6 w-full justify-between rounded-sc py-2.5 text-sm"
           >
-            <Cloud size={18} fill="white" />
-            <span>{loading ? t('connecting') : t('browserLogin')}</span>
-          </button>
+            {t('browserLogin')}
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </Button>
+        </>
+      )}
 
-          <button
+      <details className="group mt-5 border-t border-sc-border pt-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm text-sc-text-secondary hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sc-accent [&::-webkit-details-marker]:hidden">
+          {t('loginOtherOptions')}
+          <ChevronDown size={15} className="shrink-0 group-open:rotate-180" aria-hidden="true" />
+        </summary>
+
+        <div className="mt-3 space-y-3">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
             onClick={handleSyncSession}
-            disabled={syncing || loading}
-            className="w-full flex items-center justify-center gap-2 rounded-full bg-sc-surface hover:bg-sc-hover border border-sc-border active:scale-[0.98] py-2.5 px-4 text-xs font-semibold text-sc-text-secondary hover:text-white transition-all disabled:opacity-50"
+            disabled={busy}
+            loading={syncing}
+            className="w-full justify-start rounded-sc"
           >
-            <RefreshCw size={14} className={syncing ? 'animate-spin text-sc-accent' : 'text-sc-text-tertiary'} />
-            <span>{syncing ? t('connecting') : t('cookiesSync')}</span>
-          </button>
+            {t('cookiesSync')}
+          </Button>
 
-          <div className="pt-2">
-            <button
-              onClick={() => setShowManual(!showManual)}
-              type="button"
-              className="w-full text-center text-xs text-sc-text-secondary hover:text-white transition-colors py-1 flex items-center justify-center gap-1.5"
-            >
-              <span>{showManual ? t('hideManualLogin') : t('tokenLogin')}</span>
-            </button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setShowManual(!showManual);
+              setError('');
+            }}
+            aria-expanded={showManual}
+            aria-controls="soundcloud-token-form"
+            disabled={busy}
+            className="w-full justify-start rounded-sc"
+          >
+            {t(showManual ? 'hideManualLogin' : 'tokenLogin')}
+          </Button>
 
-            {showManual && (
-              <div className="mt-3 space-y-3 pt-3 border-t border-sc-border animate-fade-in">
-                <div>
-                  <label className="block text-xs font-medium text-sc-text-secondary mb-1">OAuth Token</label>
-                  <div className="relative">
-                    <Key size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-sc-text-tertiary" />
-                    <input
-                      type="text"
-                      value={token}
-                      onChange={(e) => setToken(e.target.value)}
-                      placeholder={t('tokenPlaceholder')}
-                      className="w-full rounded-full border border-sc-border bg-sc-surface py-2 pl-9 pr-3 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none transition-colors shadow-inner"
-                    />
-                  </div>
-                </div>
+          <form
+            id="soundcloud-token-form"
+            hidden={!showManual}
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleManualSave();
+            }}
+          >
+            <label className="block space-y-1.5 text-xs font-medium text-sc-text-secondary">
+              <span>OAuth Token</span>
+              <input
+                type="password"
+                value={token}
+                onChange={(event) => setToken(event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                className={inputClass}
+              />
+            </label>
+            <label className="block space-y-1.5 text-xs font-medium text-sc-text-secondary">
+              <span>Client ID</span>
+              <input
+                type="text"
+                value={clientId}
+                onChange={(event) => setClientId(event.target.value)}
+                placeholder={t('loginClientIdOptional')}
+                autoComplete="off"
+                spellCheck={false}
+                className={inputClass}
+              />
+            </label>
+            <Button type="submit" size="sm" loading={loading} disabled={busy} className="rounded-sc">
+              {t('applyToken')}
+            </Button>
+          </form>
 
-                <div>
-                  <label className="block text-xs font-medium text-sc-text-secondary mb-1">Client ID</label>
-                  <input
-                    type="text"
-                    value={clientId}
-                    onChange={(e) => setClientId(e.target.value)}
-                    placeholder="SoundCloud client_id"
-                    className="w-full rounded-full border border-sc-border bg-sc-surface py-2 px-4 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none font-mono text-[11px] transition-colors shadow-inner"
-                  />
-                </div>
-
-                <div className="flex justify-end pt-1">
-                  <button
-                    onClick={handleManualSave}
-                    disabled={loading || syncing}
-                    className="rounded-full bg-sc-surface hover:bg-sc-hover border border-sc-accent/50 px-5 py-1.5 text-xs font-bold text-sc-accent hover:text-white transition-colors disabled:opacity-50"
-                  >
-                    {t('applyToken')}
-                  </button>
-                </div>
+          {networkStatus && (
+            <div className="space-y-2 border-t border-sc-border pt-3">
+              <p className="break-words text-xs text-sc-text-secondary" aria-live="polite">
+                {t('connectionRoute')} · {networkStatus.routeLabel}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant={networkStatus.mode === 'auto' ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={networkStatus.mode === 'auto'}
+                  disabled={busy}
+                  onClick={() => handleSwitchNetworkMode('auto')}
+                  className="rounded-sc"
+                >
+                  {t('loginRouteAuto')}
+                </Button>
+                <Button
+                  type="button"
+                  variant={networkStatus.mode === 'builtin' ? 'primary' : 'secondary'}
+                  size="sm"
+                  aria-pressed={networkStatus.mode === 'builtin'}
+                  disabled={busy}
+                  onClick={() => handleSwitchNetworkMode('builtin')}
+                  className="rounded-sc"
+                >
+                  {t('loginRouteBuiltin')}
+                </Button>
               </div>
-            )}
-          </div>
-
-          {error && (
-            <p className="text-xs text-red-400 mt-2 font-medium bg-red-950/30 border border-red-900/50 rounded-sc-card p-3">
-              {error}
-            </p>
-          )}
-
-          {!required && (
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={onClose}
-                className="text-xs text-sc-text-secondary hover:text-white transition-colors px-3 py-1.5"
-              >
-                {t('continueWithoutLogin')}
-              </button>
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </details>
+
+      {error && <p role="alert" className="mt-4 break-words text-sm text-red-400">{error}</p>}
+    </dialog>
   );
 }

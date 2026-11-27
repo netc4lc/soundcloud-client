@@ -84,6 +84,7 @@ export class DownloaderService {
         }
       } else {
         const res = await fetch(streamUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const a = document.createElement('a');
         const url = URL.createObjectURL(blob);
@@ -98,7 +99,7 @@ export class DownloaderService {
         item.progress = 1;
       }
       this.notify();
-      return true;
+      return item.status === 'completed';
     } catch (err: any) {
       item.status = 'error';
       item.error = err.message || 'Download failed';

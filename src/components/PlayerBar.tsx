@@ -84,7 +84,7 @@ export default function PlayerBar({
             className="flex h-9 w-9 items-center justify-center rounded-full bg-sc-accent text-sc-text-on-accent transition-colors hover:bg-sc-accent-hover shadow-md shadow-sc-accent/30"
             title={isPlaying ? t('pause') : t('play')}
           >
-            {isPlaying ? <Pause size={17} fill="white" /> : <Play size={17} fill="white" className="ml-0.5" />}
+            {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" className="ml-0.5" />}
           </button>
           <button onClick={onNext} className="text-sc-text-secondary transition-colors hover:text-white" title={t('next')}>
             <SkipForward size={18} fill="currentColor" />

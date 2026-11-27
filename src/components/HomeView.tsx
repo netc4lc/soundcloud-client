@@ -393,11 +393,11 @@ export default function HomeView({
                   onClick={() => onTrackPlay(heroTrack, charts.length > 0 ? charts : [heroTrack])}
                   className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-sc cursor-pointer"
                 >
-                  <div className="h-12 w-12 rounded-full bg-sc-accent flex items-center justify-center shadow-2xl">
+                  <div className="h-12 w-12 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-2xl">
                     {currentTrackId === heroTrack.id && isPlaying ? (
-                      <Pause size={22} fill="white" className="text-white" />
+                      <Pause size={22} fill="currentColor" />
                     ) : (
-                      <Play size={22} fill="white" className="ml-1 text-white" />
+                      <Play size={22} fill="currentColor" className="ml-1" />
                     )}
                   </div>
                 </button>
@@ -443,12 +443,12 @@ export default function HomeView({
                   >
                     {currentTrackId === heroTrack.id && isPlaying ? (
                       <>
-                        <Pause size={15} fill="white" />
+                        <Pause size={15} fill="currentColor" />
                         {t('pause')}
                       </>
                     ) : (
                       <>
-                        <Play size={15} fill="white" />
+                        <Play size={15} fill="currentColor" />
                         {t('play')}
                       </>
                     )}
@@ -521,13 +521,13 @@ export default function HomeView({
                       disabled={isResolving}
                       className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center cursor-pointer"
                     >
-                      <div className="h-10 w-10 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
+                      <div className="h-10 w-10 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
                         {isResolving ? (
-                          <Loader2 size={18} className="animate-spin text-white" />
+                          <Loader2 size={18} className="animate-spin" />
                         ) : showPlay ? (
-                          <Pause size={16} fill="white" className="text-white" />
+                          <Pause size={16} fill="currentColor" />
                         ) : (
-                          <Play size={16} fill="white" className="ml-0.5 text-white" />
+                          <Play size={16} fill="currentColor" className="ml-0.5" />
                         )}
                       </div>
                     </button>

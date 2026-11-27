@@ -88,7 +88,7 @@ export class SoundCloudApi {
     }
   }
 
-  private async fetchWithRetry(url: string, init?: RequestInit, retries: number = 2): Promise<Response> {
+  private async fetchWithRetry(url: string, init?: RequestInit, retries: number = 2, refreshClientId = true): Promise<Response> {
     let lastError: any = null;
     let currentUrl = url;
     let refreshedClientId = false;
@@ -108,13 +108,14 @@ export class SoundCloudApi {
           clearTimeout(timeoutId);
         }
 
-        if (res.status === 401 && !refreshedClientId) {
+        if (res.status === 401 && refreshClientId && !refreshedClientId) {
           refreshedClientId = true;
           await authService.refreshClientId(true);
           try {
             const newUrl = new URL(currentUrl);
             newUrl.searchParams.set('client_id', authService.getClientId());
             currentUrl = newUrl.toString();
+            attempt--;
             continue;
           } catch {}
         }
@@ -128,13 +129,14 @@ export class SoundCloudApi {
 
         const bridgeRes = await this.fetchViaMainBridge(currentUrl, init);
         if (bridgeRes) {
-          if (bridgeRes.status === 401 && !refreshedClientId) {
+          if (bridgeRes.status === 401 && refreshClientId && !refreshedClientId) {
             refreshedClientId = true;
             await authService.refreshClientId(true);
             try {
               const newUrl = new URL(currentUrl);
               newUrl.searchParams.set('client_id', authService.getClientId());
               currentUrl = newUrl.toString();
+              attempt--;
               continue;
             } catch {}
           }
@@ -257,12 +259,17 @@ export class SoundCloudApi {
     }
   }
 
-  public async validateCurrentSession(): Promise<{ valid: boolean; unauthorized: boolean; user: UserProfile | null }> {
-    const token = authService.getOAuthToken();
+  public async validateCurrentSession(credentials?: { token: string; clientId: string }): Promise<{ valid: boolean; unauthorized: boolean; user: UserProfile | null }> {
+    const token = credentials?.token ?? authService.getOAuthToken();
     if (!token) return { valid: false, unauthorized: true, user: null };
 
     try {
-      const res = await this.fetchWithRetry(this.buildUrl('/me'));
+      const url = this.buildUrl('/me');
+      const explicitUrl = new URL(url);
+      if (credentials?.clientId) explicitUrl.searchParams.set('client_id', credentials.clientId);
+      const res = credentials
+        ? await this.fetchWithRetry(explicitUrl.toString(), { headers: { Authorization: `OAuth ${token}` } }, 2, false)
+        : await this.fetchWithRetry(url);
       if (res.status === 401) {
         return { valid: false, unauthorized: true, user: null };
       }
@@ -271,7 +278,7 @@ export class SoundCloudApi {
       }
       const data = await res.json();
       let user = this.mapUserProfile(data);
-      if (!user.header_image_url && user.id) {
+      if (!credentials && !user.header_image_url && user.id) {
         const full = await this.getArtistById(user.id);
         if (full) {
           user = { ...user, ...full, header_image_url: full.header_image_url || user.header_image_url };

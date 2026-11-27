@@ -60,7 +60,7 @@ export default function PlaylistHero({
             onClick={onPlayAll}
             className="flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent transition-all hover:bg-sc-accent-hover active:scale-95 shadow-lg shadow-sc-accent/25"
           >
-            <Play size={18} fill="white" />
+            <Play size={18} fill="currentColor" />
             {t('playAll')}
           </button>
           <button

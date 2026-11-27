@@ -262,7 +262,7 @@ export default function PlaylistsView({
                   className="absolute bottom-2 right-2 h-9 w-9 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all hover:scale-110"
                   title={t('playAll')}
                 >
-                  <Play size={15} fill="white" className="ml-0.5" />
+                  <Play size={15} fill="currentColor" className="ml-0.5" />
                 </button>
               </div>
 

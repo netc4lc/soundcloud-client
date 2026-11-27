@@ -39,9 +39,9 @@ export const TrackCard: React.FC<TrackCardProps> = ({
         >
           <div className="w-11 h-11 rounded-full bg-sc-accent hover:bg-sc-accent-hover text-sc-text-on-accent flex items-center justify-center shadow-lg transform transition-transform hover:scale-105">
             {isActive && isPlaying ? (
-              <Pause size={20} className="text-white fill-white" />
+              <Pause size={20} fill="currentColor" />
             ) : (
-              <Play size={20} className="text-white fill-white ml-0.5" />
+              <Play size={20} fill="currentColor" className="ml-0.5" />
             )}
           </div>
         </div>
