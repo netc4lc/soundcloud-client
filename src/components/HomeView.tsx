@@ -96,7 +96,7 @@ function CarouselRow({
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <h2 className="text-lg md:text-xl font-bold text-white tracking-tight">{title}</h2>
           {description && (
@@ -594,7 +594,7 @@ export default function HomeView({
       ) : null}
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-sc-accent">
             <Trophy size={18} />
             <h2 className="text-lg md:text-xl font-bold text-white tracking-tight">{t('top50')}</h2>

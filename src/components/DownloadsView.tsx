@@ -19,12 +19,12 @@ export default function DownloadsView({ downloads, onOpenFolder }: DownloadsView
   };
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between pb-6 border-b border-sc-border mb-6">
-        <div>
+    <div className="p-6 md:p-8 max-w-5xl mx-auto pb-28">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-sc-border mb-6">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-white flex items-center gap-3">
-            <Download className="text-sc-accent" size={26} />
-            {t('downloadsTitle')}
+            <Download className="text-sc-accent shrink-0" size={26} />
+            <span className="truncate">{t('downloadsTitle')}</span>
           </h1>
           <p className="text-sm text-sc-text-secondary mt-1">
             {t('downloadsSubtitle')}
@@ -32,10 +32,10 @@ export default function DownloadsView({ downloads, onOpenFolder }: DownloadsView
         </div>
         <button
           onClick={handleOpenDownloadsFolder}
-          className="flex items-center gap-2 rounded-sc border border-sc-border bg-sc-surface px-4 py-2 text-sm font-medium text-white hover:bg-sc-hover transition-colors"
+          className="flex items-center gap-2 rounded-sc border border-sc-border bg-sc-surface px-4 py-2 text-sm font-medium text-white hover:bg-sc-hover transition-colors shrink-0 whitespace-nowrap self-start sm:self-auto"
         >
-          <FolderOpen size={16} />
-          {t('openDownloadsFolder')}
+          <FolderOpen size={16} className="shrink-0" />
+          <span>{t('openDownloadsFolder')}</span>
         </button>
       </div>
 

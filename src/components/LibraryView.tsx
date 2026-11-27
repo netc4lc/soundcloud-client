@@ -383,7 +383,7 @@ export default function LibraryView({
       ) : (
         <div className="space-y-12">
           <section>
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between gap-4 mb-4">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <ListMusic className="text-sc-accent" size={18} />
                 {t('featuredPlaylists')}
@@ -427,7 +427,7 @@ export default function LibraryView({
           </section>
 
           <section>
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between gap-4 mb-4">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 <Heart className="text-sc-accent" size={18} />
                 {t('likedTracks')} ({likes.length})

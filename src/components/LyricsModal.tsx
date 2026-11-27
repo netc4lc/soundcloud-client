@@ -131,7 +131,7 @@ export default function LyricsModal({
         className="relative w-full max-w-2xl h-[85vh] rounded-sc-modal border border-sc-border-strong bg-sc-bg/95 shadow-2xl flex flex-col overflow-hidden text-white sc-glass"
       >
 
-        <div className="flex items-center justify-between border-b border-sc-border px-6 py-4 bg-sc-surface/80">
+        <div className="flex items-center justify-between gap-4 border-b border-sc-border px-6 py-4 bg-sc-surface/80">
           <div className="flex items-center gap-3.5 min-w-0">
             <img
               src={track.artwork}
@@ -325,7 +325,7 @@ export default function LyricsModal({
           )}
         </div>
 
-        <div className="border-t border-sc-border px-6 py-3 bg-sc-bg-elevated flex items-center justify-between text-[11px] text-sc-text-secondary">
+        <div className="border-t border-sc-border px-6 py-3 bg-sc-bg-elevated flex items-center justify-between gap-4 text-[11px] text-sc-text-secondary">
           <span className="flex items-center gap-1.5">
             <Music2 size={13} className="text-sc-accent" />
             SoundCloud Desktop

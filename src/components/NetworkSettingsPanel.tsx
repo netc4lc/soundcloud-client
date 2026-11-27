@@ -287,7 +287,7 @@ export const NetworkSettingsPanel: React.FC = () => {
       </div>
 
       <div className="rounded-sc-card border border-sc-border bg-sc-surface-2/40 p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-4">
           <span className="text-xs font-bold text-white">
             Обнаруженные VPN / прокси на устройстве ({detectedProxies.length})
           </span>

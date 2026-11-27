@@ -48,7 +48,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md rounded-sc-modal border border-sc-border-strong bg-sc-surface p-5 shadow-2xl space-y-4"
       >
-        <div className="flex items-center justify-between border-b border-sc-border pb-3">
+        <div className="flex items-center justify-between gap-3 border-b border-sc-border pb-3">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic size={18} className="text-sc-accent shrink-0" />
             <div className="min-w-0">

@@ -35,7 +35,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
 
   return (
     <div className="fixed top-0 bottom-[74px] right-0 w-96 max-w-full sc-glass border-l border-sc-border z-40 flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-sc-border bg-sc-bg/80">
+      <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-sc-border bg-sc-bg/80">
         <div className="flex items-center gap-2">
           <div className="p-1 rounded-sc bg-sc-accent/15">
             <Music size={16} className="text-sc-accent" />

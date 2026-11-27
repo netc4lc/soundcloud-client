@@ -81,7 +81,7 @@ export default function CommentsModal({
         className="relative w-full max-w-lg h-[80vh] rounded-sc-modal border border-sc-border-strong bg-sc-bg/95 shadow-2xl flex flex-col overflow-hidden text-white sc-glass"
       >
 
-        <div className="flex items-center justify-between border-b border-sc-border px-6 py-4 bg-sc-surface/80">
+        <div className="flex items-center justify-between gap-4 border-b border-sc-border px-6 py-4 bg-sc-surface/80">
           <div className="flex items-center gap-3 min-w-0">
             <div className="p-1.5 rounded-sc bg-sc-accent/15">
               <MessageSquare size={18} className="text-sc-accent shrink-0" />
