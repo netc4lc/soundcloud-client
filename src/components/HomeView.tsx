@@ -439,7 +439,7 @@ export default function HomeView({
                 <div className="flex items-center justify-center md:justify-start gap-3 mt-5">
                   <button
                     onClick={() => onTrackPlay(heroTrack, charts.length > 0 ? charts : [heroTrack])}
-                    className="flex items-center gap-2 rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 cursor-pointer"
+                    className="flex items-center gap-2 rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 cursor-pointer"
                   >
                     {currentTrackId === heroTrack.id && isPlaying ? (
                       <>
@@ -702,7 +702,7 @@ export default function HomeView({
                 onClick={() => handleGenreChange(g)}
                 className={`px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
                   activeGenre === g
-                    ? 'bg-sc-accent text-white shadow-md'
+                    ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                     : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
                 }`}
               >

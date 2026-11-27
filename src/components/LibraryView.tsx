@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Playlist, Track, UserProfile } from '@/types';
 import { soundcloudApi } from '@/services/api';
 import { useI18n } from '@/services/i18n';
-import { Play, Heart, Clock, ListMusic, Sparkles, Loader2, ArrowLeft, Users, Plus, BadgeCheck } from 'lucide-react';
+import { Play, Heart, Clock, ListMusic, Disc3, Loader2, ArrowLeft, Users, Plus, BadgeCheck } from 'lucide-react';
 import TrackList from './TrackList';
 
 interface LibraryViewProps {
@@ -139,7 +139,7 @@ export default function LibraryView({
             <div className="flex items-center gap-3">
               <button
                 onClick={() => handlePlayEntirePlaylist(selectedPlaylistView)}
-                className="flex items-center gap-2 rounded-sc bg-sc-accent px-6 py-2.5 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
+                className="flex items-center gap-2 rounded-sc bg-sc-accent px-6 py-2.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
               >
                 <Play size={16} fill="white" />
                 {t('playAll')}
@@ -178,7 +178,7 @@ export default function LibraryView({
             onClick={() => setTab('overview')}
             className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all ${
               tab === 'overview'
-                ? 'bg-sc-accent text-white shadow-md'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
@@ -188,7 +188,7 @@ export default function LibraryView({
             onClick={() => setTab('playlists')}
             className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'playlists'
-                ? 'bg-sc-accent text-white shadow-md'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
@@ -199,7 +199,7 @@ export default function LibraryView({
             onClick={() => setTab('likes')}
             className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'likes'
-                ? 'bg-sc-accent text-white shadow-md'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
@@ -210,7 +210,7 @@ export default function LibraryView({
             onClick={() => setTab('following')}
             className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'following'
-                ? 'bg-sc-accent text-white shadow-md'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
@@ -221,7 +221,7 @@ export default function LibraryView({
             onClick={() => setTab('history')}
             className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'history'
-                ? 'bg-sc-accent text-white shadow-md'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
@@ -240,7 +240,7 @@ export default function LibraryView({
         <div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Sparkles className="text-sc-accent" size={18} />
+              <ListMusic className="text-sc-accent" size={18} />
               {t('featuredPlaylists')}
             </h2>
 
@@ -254,7 +254,7 @@ export default function LibraryView({
               />
               <button
                 type="submit"
-                className="flex items-center gap-1 rounded-sc bg-sc-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors"
+                className="flex items-center gap-1 rounded-sc bg-sc-accent px-3 py-1.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors"
               >
                 <Plus size={13} />
                 <span>Создать</span>
@@ -304,7 +304,7 @@ export default function LibraryView({
 
               <div>
                 <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
-                  <Sparkles size={16} className="text-sc-accent" />
+                  <Disc3 size={16} className="text-sc-accent" />
                   {t('trendingToLike')}
                 </h3>
                 <TrackList
@@ -385,7 +385,7 @@ export default function LibraryView({
           <section>
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Sparkles className="text-sc-accent" size={18} />
+                <ListMusic className="text-sc-accent" size={18} />
                 {t('featuredPlaylists')}
               </h2>
               <button

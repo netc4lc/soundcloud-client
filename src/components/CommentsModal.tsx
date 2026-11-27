@@ -166,7 +166,7 @@ export default function CommentsModal({
           <button
             type="submit"
             disabled={!newComment.trim() || submitting}
-            className="flex items-center gap-1.5 rounded-full bg-sc-accent px-4 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-all active:scale-95 disabled:opacity-40 shrink-0 shadow-md shadow-sc-accent/25"
+            className="flex items-center gap-1.5 rounded-full bg-sc-accent px-4 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-all active:scale-95 disabled:opacity-40 shrink-0 shadow-md shadow-sc-accent/25"
           >
             {justPosted ? (
               <Check size={14} />

@@ -30,7 +30,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
       ? 'text-sc-accent bg-sc-accent/15 hover:bg-sc-accent/25'
       : 'text-sc-text-secondary hover:text-white hover:bg-sc-hover',
     secondary: 'bg-sc-surface hover:bg-sc-hover text-sc-text-secondary hover:text-white border border-sc-border',
-    accent: 'bg-sc-accent hover:bg-sc-accent-hover text-white shadow-md shadow-sc-accent/25',
+    accent: 'bg-sc-accent hover:bg-sc-accent-hover text-sc-text-on-accent shadow-md shadow-sc-accent/25',
   };
 
   return (

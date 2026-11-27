@@ -160,7 +160,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 onClick={() => setFilterMode(f.id as any)}
                 className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
                   filterMode === f.id
-                    ? 'bg-sc-accent text-white'
+                    ? 'bg-sc-accent text-sc-text-on-accent'
                     : 'text-sc-text-secondary hover:text-white'
                 }`}
               >
@@ -195,7 +195,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
               </div>
               <div className="flex gap-4">
                 <Skeleton className="w-28 h-28 rounded-sc shrink-0" />
-                <div className="flex-1 space-y-3">
+                <div className="flex-1 min-w-0 space-y-3">
                   <Skeleton className="h-5 w-1/2" />
                   <Skeleton className="h-12 w-full" />
                 </div>
@@ -328,7 +328,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <button
                           onClick={() => onPlayTrack(track, allFeedTracks)}
-                          className="w-9 h-9 rounded-full bg-sc-accent hover:bg-sc-accent-hover flex items-center justify-center text-white shrink-0 shadow-md active:scale-95 transition-transform"
+                          className="w-9 h-9 rounded-full bg-sc-accent hover:bg-sc-accent-hover flex items-center justify-center text-sc-text-on-accent shrink-0 shadow-md active:scale-95 transition-transform"
                         >
                           {isTrackPlaying ? (
                             <Pause size={16} fill="white" />

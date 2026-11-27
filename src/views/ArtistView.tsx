@@ -153,7 +153,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
         </p>
         <button
           onClick={() => navigate(-1)}
-          className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors inline-flex items-center gap-2"
+          className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors inline-flex items-center gap-2"
         >
           <ArrowLeft size={14} />
           {t('backToTracks')}
@@ -264,7 +264,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
             {tracks.length > 0 && (
               <button
                 onClick={handlePlayAll}
-                className="rounded-sc bg-sc-accent px-5 py-2.5 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-lg shadow-sc-accent/25"
+                className="rounded-sc bg-sc-accent px-5 py-2.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-lg shadow-sc-accent/25"
               >
                 <Play size={15} fill="white" />
                 {t('playAll')}

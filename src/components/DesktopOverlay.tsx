@@ -4,7 +4,7 @@ import {
   Pause,
   SkipBack,
   SkipForward,
-  Maximize2,
+  ArrowUpRight,
   X,
   Mic2,
   Music2,
@@ -14,6 +14,7 @@ import {
   Volume2,
   Volume1,
   VolumeX,
+  Heart,
 } from 'lucide-react';
 import { OverlayState } from '@/types';
 import { useI18n } from '@/services/i18n';
@@ -452,16 +453,18 @@ export default function DesktopOverlay() {
             </div>
           </div>
 
-          <div
-            data-interactive="true"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800/80 border border-zinc-800/80 text-zinc-300 transition-colors select-none shrink-0"
-            title={`${t('systemTime') || 'Время ПК'}: ${pcTimeTooltip}`}
-          >
-            <Clock size={11} className="shrink-0" style={{ color: accent }} />
-            <span className="font-mono text-[11px] font-semibold tracking-tight text-zinc-200">
-              {pcTimeFormatted}
-            </span>
-          </div>
+          {cardWidth >= 480 && (
+            <div
+              data-interactive="true"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/90 hover:bg-zinc-800/80 border border-zinc-800/80 text-zinc-300 transition-colors select-none shrink-0"
+              title={`${t('systemTime') || 'Время ПК'}: ${pcTimeTooltip}`}
+            >
+              <Clock size={11} className="shrink-0" style={{ color: accent }} />
+              <span className="font-mono text-[11px] font-semibold tracking-tight text-zinc-200">
+                {pcTimeFormatted}
+              </span>
+            </div>
+          )}
 
           <div
             data-interactive="true"
@@ -495,6 +498,26 @@ export default function DesktopOverlay() {
             >
               <SkipForward size={14} fill="currentColor" />
             </button>
+
+            {track && (
+              <button
+                onClick={() => {
+                  setState((prev) =>
+                    prev.track ? { ...prev, track: { ...prev.track, liked: !prev.track.liked } } : prev
+                  );
+                  handleAction('toggle-like');
+                }}
+                className={`w-7 h-7 flex items-center justify-center rounded-full transition-all active:scale-90 ${
+                  track.liked
+                    ? 'text-sc-accent hover:bg-sc-accent/15'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                }`}
+                style={track.liked ? { color: accent } : undefined}
+                title={track.liked ? t('unlike') || 'Убрать из избранного' : t('like') || 'В избранное'}
+              >
+                <Heart size={13} fill={track.liked ? 'currentColor' : 'none'} />
+              </button>
+            )}
           </div>
 
           <div
@@ -539,7 +562,7 @@ export default function DesktopOverlay() {
               className="w-7 h-7 flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               title={t('overlayRestore')}
             >
-              <Maximize2 size={12} />
+              <ArrowUpRight size={13} />
             </button>
 
             <button
@@ -692,7 +715,7 @@ export default function DesktopOverlay() {
                   className="text-xs font-semibold tracking-wide drop-shadow truncate animate-fade-in"
                   style={{ color: accent }}
                 >
-                  ♪ {state.activeLyric}
+                  {state.activeLyric}
                 </div>
                 {state.nextLyric && (
                   <div className="text-[11px] text-zinc-400 truncate opacity-70">

@@ -199,7 +199,7 @@ export default function ProfileView({
             )}
             <button
               onClick={onOpenLogin}
-              className="flex items-center gap-1.5 rounded-sc bg-sc-accent px-4 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
+              className="flex items-center gap-1.5 rounded-sc bg-sc-accent px-4 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
             >
               {t('switchAccount')}
             </button>
@@ -212,7 +212,7 @@ export default function ProfileView({
           onClick={() => setProfileTab('stream')}
           className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
             profileTab === 'stream'
-              ? 'bg-sc-accent text-white'
+              ? 'bg-sc-accent text-sc-text-on-accent'
               : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
           }`}
         >
@@ -223,7 +223,7 @@ export default function ProfileView({
           onClick={() => setProfileTab('likes')}
           className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
             profileTab === 'likes'
-              ? 'bg-sc-accent text-white'
+              ? 'bg-sc-accent text-sc-text-on-accent'
               : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
           }`}
         >
@@ -234,7 +234,7 @@ export default function ProfileView({
           onClick={() => setProfileTab('playlists')}
           className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
             profileTab === 'playlists'
-              ? 'bg-sc-accent text-white'
+              ? 'bg-sc-accent text-sc-text-on-accent'
               : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
           }`}
         >

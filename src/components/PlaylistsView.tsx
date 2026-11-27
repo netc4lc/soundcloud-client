@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Playlist, Track } from '@/types';
 import { soundcloudApi } from '@/services/api';
 import { useI18n } from '@/services/i18n';
-import { Play, ListMusic, Sparkles, Loader2, RefreshCw } from 'lucide-react';
+import { Play, ListMusic, Loader2, RefreshCw } from 'lucide-react';
 import TrackList from './TrackList';
 
 interface PlaylistsViewProps {
@@ -193,7 +193,7 @@ export default function PlaylistsView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-sc-accent">
-            <Sparkles size={18} />
+            <ListMusic size={18} />
             <h1 className="text-xl font-bold tracking-tight text-white">{t('playlistsViewTitle')}</h1>
           </div>
           <p className="text-xs text-sc-text-secondary mt-1">
@@ -218,7 +218,7 @@ export default function PlaylistsView({
             onClick={() => setActiveCategory(cat)}
             className={`rounded-sc px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors ${
               activeCategory === cat
-                ? 'bg-sc-accent text-white shadow-md shadow-sc-accent/20'
+                ? 'bg-sc-accent text-sc-text-on-accent shadow-md shadow-sc-accent/20'
                 : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:border-sc-accent/60'
             }`}
           >
@@ -259,7 +259,7 @@ export default function PlaylistsView({
                 )}
                 <button
                   onClick={(e) => handlePlayFirst(e, p)}
-                  className="absolute bottom-2 right-2 h-9 w-9 rounded-full bg-sc-accent text-white flex items-center justify-center shadow-xl opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all hover:scale-110"
+                  className="absolute bottom-2 right-2 h-9 w-9 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all hover:scale-110"
                   title={t('playAll')}
                 >
                   <Play size={15} fill="white" className="ml-0.5" />

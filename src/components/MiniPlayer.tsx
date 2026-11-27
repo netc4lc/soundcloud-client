@@ -19,7 +19,7 @@ import {
   Clock,
   Gauge,
   Zap,
-  Sparkles,
+  AudioLines,
   Mic,
   Radio,
   LucideIcon,
@@ -158,7 +158,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
     { id: 'flat', label: t('equalizerFlat'), icon: SlidersHorizontal },
     { id: 'bass_boost', label: t('equalizerBass'), icon: Volume2 },
     { id: 'phonk', label: t('equalizerPhonk'), icon: Zap },
-    { id: 'treble_boost', label: t('equalizerTreble'), icon: Sparkles },
+    { id: 'treble_boost', label: t('equalizerTreble'), icon: AudioLines },
     { id: 'vocal', label: t('equalizerVocal'), icon: Mic },
     { id: 'rock', label: t('equalizerRock'), icon: Radio },
   ];
@@ -240,7 +240,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col items-center gap-1">
+      <div className="flex flex-1 min-w-0 flex-col items-center gap-1">
         <div className="flex items-center gap-3">
           <button
             onClick={onShuffle}
@@ -260,7 +260,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </button>
           <button
             onClick={onPlayPause}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-sc-accent text-white hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all duration-150 active:scale-95 shadow-md shadow-sc-accent/30 shrink-0"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-sc-accent text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all duration-150 active:scale-95 shadow-md shadow-sc-accent/30 shrink-0"
             title={isPlaying ? t('pause') : t('play')}
           >
             {isBuffering ? (
@@ -346,7 +346,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
                       onClick={() => handleSelectEq(p.id)}
                       className={`w-full text-left px-2.5 py-1.5 rounded-sc text-xs transition-colors flex items-center justify-between ${
                         isCur
-                          ? 'bg-sc-accent text-white font-bold shadow-sm'
+                          ? 'bg-sc-accent text-sc-text-on-accent font-bold shadow-sm'
                           : 'text-sc-text-secondary hover:bg-sc-hover hover:text-white'
                       }`}
                     >
@@ -392,7 +392,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
                     onClick={() => handleSelectSpeed(s)}
                     className={`w-full text-left px-2 py-1.5 rounded-sc text-xs font-mono transition-colors ${
                       speed === s
-                        ? 'bg-sc-accent text-white font-bold shadow-sm'
+                        ? 'bg-sc-accent text-sc-text-on-accent font-bold shadow-sm'
                         : 'text-sc-text-secondary hover:bg-sc-hover hover:text-white'
                     }`}
                   >
@@ -484,7 +484,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           >
             <ListMusic size={17} />
             {queueCount > 0 && (
-              <span className="absolute -top-1 -right-1 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-sc-accent text-white shadow-sm">
+              <span className="absolute -top-1 -right-1 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-sc-accent text-sc-text-on-accent shadow-sm">
                 {queueCount}
               </span>
             )}

@@ -86,8 +86,8 @@ export const THEME_PRESETS: ThemeDefinition[] = [
       surface: '#18181d',
       hover: '#222228',
       border: 'rgba(255, 255, 255, 0.08)',
-      accent: '#38bdf8',
-      accentHover: '#60a5fa',
+      accent: '#0284c7',
+      accentHover: '#0ea5e9',
       textPrimary: '#ffffff',
       textSecondary: '#9ca3af',
       waveActive: '#38bdf8',
@@ -103,8 +103,8 @@ export const THEME_PRESETS: ThemeDefinition[] = [
       surface: '#18181d',
       hover: '#222228',
       border: 'rgba(255, 255, 255, 0.08)',
-      accent: '#f59e0b',
-      accentHover: '#fbbf24',
+      accent: '#d97706',
+      accentHover: '#f59e0b',
       textPrimary: '#ffffff',
       textSecondary: '#9ca3af',
       waveActive: '#f59e0b',
@@ -257,6 +257,17 @@ export class ThemeService {
     root.style.setProperty('--sc-text-secondary', c.textSecondary);
     root.style.setProperty('--sc-wave-active', c.waveActive);
     root.style.setProperty('--sc-wave-inactive', c.waveInactive);
+
+    const hex = c.accent.replace('#', '');
+    let onAccent = '#ffffff';
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16) / 255;
+      const g = parseInt(hex.slice(2, 4), 16) / 255;
+      const b = parseInt(hex.slice(4, 6), 16) / 255;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum > 0.48) onAccent = '#0c0c0e';
+    }
+    root.style.setProperty('--sc-text-on-accent', onAccent);
   }
 
   public getTheme(): ThemeDefinition {

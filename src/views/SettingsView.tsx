@@ -14,7 +14,6 @@ import {
   Languages,
   MonitorPlay,
   Sliders,
-  Sparkles,
   ImageIcon,
   Upload,
   Search,
@@ -297,7 +296,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                       </div>
                     </div>
                     {isSelected && (
-                      <span className="w-4 h-4 rounded-full bg-sc-accent text-white flex items-center justify-center shrink-0">
+                      <span className="w-4 h-4 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shrink-0">
                         <Check size={10} />
                       </span>
                     )}
@@ -599,7 +598,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                             {item.title}
                           </span>
                           <span className="text-[9px] text-red-400 font-bold mt-0.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Sparkles size={9} /> Установить как фон
+                            <Check size={9} /> Установить как фон
                           </span>
                         </div>
                       </div>
@@ -610,7 +609,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                 <div className="p-8 text-center rounded-sc-card border border-dashed border-sc-border bg-sc-surface-2/30 space-y-2">
                   <Compass size={24} className="mx-auto text-sc-text-secondary" />
                   <p className="text-xs text-sc-text-secondary">
-                    Выберите любой эстетичный тег выше или введите поисковый запрос для загрузки обоев из Pinterest
+                    Выберите любой тег выше или введите поисковый запрос для загрузки обоев из Pinterest
                   </p>
                 </div>
               )}
@@ -721,7 +720,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                         </span>
 
                         {isSelected && (
-                          <span className="h-5 w-5 rounded-full bg-sc-accent text-white flex items-center justify-center shadow-md">
+                          <span className="h-5 w-5 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-md">
                             <Check size={12} />
                           </span>
                         )}
@@ -803,7 +802,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                   onClick={() => handleApplyBackground({ ...bgConfig, vignette: bgConfig.vignette === false ? true : false })}
                   className={`px-3 py-1 rounded-full text-xs font-semibold transition-all ${
                     bgConfig.vignette !== false
-                      ? 'bg-sc-accent text-white'
+                      ? 'bg-sc-accent text-sc-text-on-accent'
                       : 'bg-sc-surface-3 text-sc-text-tertiary'
                   }`}
                 >
@@ -890,7 +889,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="p-3.5 rounded-sc-card border border-sc-border bg-sc-surface-2/40 space-y-1">
               <span className="text-xs font-semibold text-white block flex items-center gap-1.5">
-                <Sparkles size={13} className="text-sc-accent" />
+                <MonitorPlay size={13} className="text-sc-accent" />
                 Синхронный караоке-текст
               </span>
               <p className="text-[11px] text-sc-text-tertiary leading-relaxed">
@@ -995,7 +994,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
 
           <div className="flex flex-col sm:flex-row items-center gap-3 p-3.5 rounded-sc-card bg-sc-surface-2 border border-sc-border">
             <Folder size={18} className="text-sc-accent shrink-0" />
-            <span className="text-xs font-mono text-sc-text-secondary truncate flex-1 w-full sm:w-auto">
+            <span className="text-xs font-mono text-sc-text-secondary truncate flex-1 min-w-0 w-full sm:w-auto">
               {downloadFolder}
             </span>
             <div className="flex items-center gap-2 shrink-0">

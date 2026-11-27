@@ -7,12 +7,11 @@ import {
   Minus,
   Square,
   X,
-  Sliders,
   LogOut,
   Settings,
   RefreshCw,
   Globe,
-  MonitorPlay,
+  PictureInPicture2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -192,6 +191,7 @@ export default function Header({
   };
 
   const isElectron = Boolean((window as any).electronAPI);
+  const isMac = (window as any).electronAPI?.platform === 'darwin';
 
   const navLinks = [
     { to: '/', label: t('home') },
@@ -202,7 +202,7 @@ export default function Header({
 
   return (
     <header
-      className="sticky top-0 z-40 flex h-14 items-center gap-2.5 border-b border-sc-border bg-sc-bg/95 backdrop-blur-md px-4 select-none transition-colors"
+      className={`sticky top-0 z-40 flex h-14 items-center gap-2.5 border-b border-sc-border bg-sc-bg/95 backdrop-blur-md ${isMac ? 'pl-20 pr-4' : 'px-4'} select-none transition-colors`}
       style={{ WebkitAppRegion: 'drag' } as any}
     >
 
@@ -263,7 +263,7 @@ export default function Header({
 
       <div
         ref={searchBoxRef}
-        className="relative flex-1 min-w-[170px] max-w-md mx-1.5 sm:mx-2 shrink"
+        className="relative flex-1 min-w-[120px] max-w-md mx-1.5 sm:mx-2 shrink"
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
         <Search
@@ -337,7 +337,7 @@ export default function Header({
           )}
         </button>
 
-        {isElectron && (
+        {isElectron && !isMac && (
           <button
             onClick={handleToggleOverlay}
             className={`h-8 hidden sm:flex items-center justify-center gap-1.5 rounded-full border px-2.5 xl:px-3 text-xs font-semibold transition-all shadow-sm shrink-0 active:scale-95 ${
@@ -347,7 +347,7 @@ export default function Header({
             }`}
             title="Плавающий оверлей на рабочем столе (Desktop Island HUD)"
           >
-            <MonitorPlay size={13} className="text-sc-accent shrink-0" />
+            <PictureInPicture2 size={13} className="text-sc-accent shrink-0" />
             <span className="hidden xl:inline">Оверлей</span>
           </button>
         )}
@@ -385,7 +385,7 @@ export default function Header({
           className="h-8 flex items-center justify-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 xl:px-3 text-xs font-semibold text-white hover:border-sc-border-strong hover:bg-sc-surface-2 transition-all shadow-sm shrink-0 active:scale-95"
           title={t('themeAndSettings')}
         >
-          <Sliders size={13} className="text-sc-accent shrink-0" />
+          <Settings size={13} className="text-sc-accent shrink-0" />
           <span className="hidden xl:inline">{t('settings')}</span>
         </button>
 
@@ -467,7 +467,7 @@ export default function Header({
             </button>
             <button
               onClick={onOpenLogin}
-              className="h-8 rounded-full bg-sc-accent px-4 text-xs font-bold text-white hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all shadow-md shadow-sc-accent/25 shrink-0 flex items-center justify-center"
+              className="h-8 rounded-full bg-sc-accent px-4 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all shadow-md shadow-sc-accent/25 shrink-0 flex items-center justify-center"
             >
               {t('login')}
             </button>
@@ -475,7 +475,7 @@ export default function Header({
         )}
       </div>
 
-      {isElectron && (
+      {isElectron && !isMac && (
         <div
           className="flex items-center h-14 -mr-4 ml-1 shrink-0 z-50 select-none"
           style={{ WebkitAppRegion: 'no-drag' } as any}

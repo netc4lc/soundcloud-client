@@ -14,6 +14,7 @@ import PlaylistsView from '@/components/PlaylistsView';
 import CommentsModal from '@/components/CommentsModal';
 import LyricsModal from '@/components/LyricsModal';
 import DesktopOverlay from '@/components/DesktopOverlay';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FeedView, SearchResultsView, SettingsView, TrackPageView, ArtistView, PlaylistDetailView } from '@/views';
 import { Track, Playlist, DownloadItem, UserProfile, Comment, ToastNotification, OverlayState, LyricsData } from '@/types';
 import { emptyPlaylist } from '@/data';
@@ -420,6 +421,11 @@ function AppContent() {
           setVolume(nextVol);
           break;
         }
+        case 'toggle-like':
+          if (currentTrack?.id) {
+            handleLikeToggle(currentTrack.id);
+          }
+          break;
       }
     };
 
@@ -1078,8 +1084,8 @@ function App() {
   return (
     <HashRouter>
       <Routes>
-        <Route path="/overlay" element={<DesktopOverlay />} />
-        <Route path="/*" element={<AppContent />} />
+        <Route path="/overlay" element={<ErrorBoundary><DesktopOverlay /></ErrorBoundary>} />
+        <Route path="/*" element={<ErrorBoundary><AppContent /></ErrorBoundary>} />
       </Routes>
     </HashRouter>
   );

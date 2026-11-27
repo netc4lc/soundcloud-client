@@ -42,7 +42,7 @@ export default function PlaylistHero({
         )}
       </div>
 
-      <div className="flex flex-1 flex-col justify-end gap-3 text-center md:text-left">
+      <div className="flex flex-1 min-w-0 flex-col justify-end gap-3 text-center md:text-left">
         <span className="text-xs font-bold tracking-widest text-sc-accent uppercase">{t('playlistUpper')}</span>
         <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-white leading-tight">{playlist.title}</h1>
         <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs md:text-sm text-sc-text-secondary">
@@ -58,7 +58,7 @@ export default function PlaylistHero({
         <div className="mt-4 flex flex-wrap items-center justify-center md:justify-start gap-3">
           <button
             onClick={onPlayAll}
-            className="flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-white transition-all hover:bg-sc-accent-hover active:scale-95 shadow-lg shadow-sc-accent/25"
+            className="flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent transition-all hover:bg-sc-accent-hover active:scale-95 shadow-lg shadow-sc-accent/25"
           >
             <Play size={18} fill="white" />
             {t('playAll')}

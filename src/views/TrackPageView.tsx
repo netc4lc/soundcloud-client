@@ -191,7 +191,7 @@ export const TrackPageView: React.FC<TrackPageViewProps> = ({
               <div className="flex items-center gap-3 mb-2">
                 <button
                   onClick={() => onPlayTrack(track)}
-                  className="w-12 h-12 rounded-full bg-sc-accent hover:bg-sc-accent-hover flex items-center justify-center text-white shadow-lg shadow-sc-accent/25 transition-transform active:scale-95 shrink-0"
+                  className="w-12 h-12 rounded-full bg-sc-accent hover:bg-sc-accent-hover flex items-center justify-center text-sc-text-on-accent shadow-lg shadow-sc-accent/25 transition-transform active:scale-95 shrink-0"
                 >
                   {isCurrentPlaying && isPlaying ? (
                     <Pause size={22} className="fill-white" />

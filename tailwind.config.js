@@ -24,6 +24,7 @@ export default {
           'text-primary': withOpacity('--sc-text-primary', '#ffffff'),
           'text-secondary': withOpacity('--sc-text-secondary', '#a3a3b2'),
           'text-tertiary': withOpacity('--sc-text-tertiary', '#71717e'),
+          'text-on-accent': withOpacity('--sc-text-on-accent', '#ffffff'),
           'wave-inactive': 'var(--sc-wave-inactive, rgba(255, 255, 255, 0.18))',
           'wave-active': withOpacity('--sc-wave-active', '#ff5500'),
           success: withOpacity('--sc-success', '#10b981'),

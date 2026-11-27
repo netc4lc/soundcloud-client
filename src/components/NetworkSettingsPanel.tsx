@@ -391,7 +391,7 @@ export const NetworkSettingsPanel: React.FC = () => {
               <button
                 type="button"
                 onClick={() => window.electronAPI?.relaunchApp?.()}
-                className="text-[11px] px-2 py-0.5 rounded bg-sc-accent text-white font-bold"
+                className="text-[11px] px-2 py-0.5 rounded bg-sc-accent text-sc-text-on-accent font-bold"
               >
                 Перезапустить
               </button>

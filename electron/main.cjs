@@ -523,7 +523,9 @@ function createWindow() {
     height: 870,
     minWidth: 1024,
     minHeight: 700,
-    frame: false,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 18 } }
+      : { frame: false }),
     show: false,
     center: true,
     backgroundColor: '#121212',

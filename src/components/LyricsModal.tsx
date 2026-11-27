@@ -252,7 +252,7 @@ export default function LyricsModal({
               <div className="flex items-center justify-between">
                 <button
                   onClick={handleSaveCustomLyrics}
-                  className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-lg shadow-sc-accent/20"
+                  className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-lg shadow-sc-accent/20"
                 >
                   <Check size={14} />
                   {t('saveUserLyrics')}
@@ -291,7 +291,7 @@ export default function LyricsModal({
 
                 <button
                   onClick={() => setActiveTab('editor')}
-                  className="rounded-sc bg-sc-accent px-4 py-2 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-md shadow-sc-accent/20"
+                  className="rounded-sc bg-sc-accent px-4 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors flex items-center gap-2 shadow-md shadow-sc-accent/20"
                 >
                   <Edit3 size={13} />
                   {t('tabEditor')}

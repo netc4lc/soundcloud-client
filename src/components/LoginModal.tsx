@@ -251,7 +251,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
           <button
             onClick={handleBrowserLogin}
             disabled={loading || syncing}
-            className="w-full flex items-center justify-center gap-2.5 rounded-full bg-sc-accent hover:bg-sc-accent-hover active:scale-[0.98] py-3 px-4 text-sm font-bold text-white transition-all disabled:opacity-50 shadow-lg shadow-sc-accent/25"
+            className="w-full flex items-center justify-center gap-2.5 rounded-full bg-sc-accent hover:bg-sc-accent-hover active:scale-[0.98] py-3 px-4 text-sm font-bold text-sc-text-on-accent transition-all disabled:opacity-50 shadow-lg shadow-sc-accent/25"
           >
             <Cloud size={18} fill="white" />
             <span>{loading ? t('connecting') : t('browserLogin')}</span>

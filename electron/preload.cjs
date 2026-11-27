@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  platform: process.platform,
   openLoginWindow: () => ipcRenderer.invoke('sc:open-login'),
   syncSession: () => ipcRenderer.invoke('sc:sync-session'),
   getClientId: (forceRefresh) => ipcRenderer.invoke('sc:get-client-id', forceRefresh),

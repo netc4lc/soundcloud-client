@@ -81,7 +81,7 @@ export default function PlayerBar({
           </button>
           <button
             onClick={onPlayPause}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-sc-accent text-white transition-colors hover:bg-sc-accent-hover shadow-md shadow-sc-accent/30"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-sc-accent text-sc-text-on-accent transition-colors hover:bg-sc-accent-hover shadow-md shadow-sc-accent/30"
             title={isPlaying ? t('pause') : t('play')}
           >
             {isPlaying ? <Pause size={17} fill="white" /> : <Play size={17} fill="white" className="ml-0.5" />}

@@ -125,7 +125,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
           </div>
         )}
 
-        <div className="flex-1 space-y-2 text-center md:text-left">
+        <div className="flex-1 min-w-0 space-y-2 text-center md:text-left">
           <span className="text-[11px] font-bold uppercase tracking-wider text-sc-accent">
             {t('playlistUpper')}
           </span>
@@ -147,7 +147,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             {playlist.tracks.length > 0 && (
               <button
                 onClick={() => onTrackPlay(playlist.tracks[0], playlist.tracks)}
-                className="inline-flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-white hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 active:scale-95"
+                className="inline-flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 active:scale-95"
               >
                 <Play size={16} fill="white" />
                 {t('playAll')}
