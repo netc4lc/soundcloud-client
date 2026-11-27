@@ -46,7 +46,8 @@ export default function DesktopOverlay() {
 
   const [cardWidth, setCardWidth] = useState<number>(() => {
     const saved = localStorage.getItem('sc_overlay_width');
-    return saved ? parseInt(saved, 10) : 560;
+    const parsed = saved ? parseInt(saved, 10) : 560;
+    return Math.max(380, Math.min(960, isNaN(parsed) ? 560 : parsed));
   });
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -323,7 +324,7 @@ export default function DesktopOverlay() {
 
       <div
         onMouseDown={handleMouseDown}
-        style={{ height: `${getTargetHeight(mode, isSettingsOpen)}px` }}
+        style={{ height: `${getTargetHeight(mode, isSettingsOpen)}px`, maxWidth: `${cardWidth}px` }}
         className={`w-full flex flex-col justify-between overflow-hidden relative border border-zinc-800/80 bg-[#0c0c0e] cursor-grab active:cursor-grabbing shadow-none transition-[border-radius] duration-200 ${
           shapeStyle === 'pill'
             ? mode === 'compact' && !isSettingsOpen

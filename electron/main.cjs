@@ -461,6 +461,8 @@ function createOverlayWindow() {
     height: overlayHeight,
     minWidth: 320,
     minHeight: 44,
+    maxWidth: 960,
+    maxHeight: 260,
     x: posX,
     y: posY,
     frame: false,
@@ -485,6 +487,7 @@ function createOverlayWindow() {
   });
 
   overlayWindow.setMinimumSize(320, 44);
+  overlayWindow.setMaximumSize(960, 260);
 
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -670,15 +673,22 @@ ipcMain.handle('sc:resize-overlay', (event, payload, legacyHeight, legacyNewX) =
         if (typeof payload.y === 'number') targetY = payload.y;
       }
 
-      overlayWindow.setResizable(true);
+      const clampedW = Math.max(320, Math.min(960, Math.round(width)));
+      const clampedH = Math.max(44, Math.min(260, Math.round(height)));
+      if (process.platform === 'linux') {
+        overlayWindow.setResizable(true);
+      }
       overlayWindow.setMinimumSize(320, 44);
+      overlayWindow.setMaximumSize(960, 260);
       overlayWindow.setBounds({
         x: Math.round(targetX),
         y: Math.round(targetY),
-        width: Math.max(320, Math.round(width)),
-        height: Math.max(44, Math.round(height)),
+        width: clampedW,
+        height: clampedH,
       });
-      overlayWindow.setResizable(false);
+      if (process.platform === 'linux') {
+        overlayWindow.setResizable(false);
+      }
     } catch {}
   }
 });
