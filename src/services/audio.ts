@@ -30,6 +30,7 @@ export class AudioService {
   private speed: number = 1.0;
   private lastNonZeroVolume: number = 75;
   private currentPlaySessionId: number = 0;
+  private loadWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 
   private nextCandidateOffset: number = 0;
   private recoveryAttempts: number = 0;
@@ -155,7 +156,15 @@ export class AudioService {
     }
   }
 
+  private clearLoadWatchdog(): void {
+    if (this.loadWatchdogTimer) {
+      clearTimeout(this.loadWatchdogTimer);
+      this.loadWatchdogTimer = null;
+    }
+  }
+
   private destroyHls(): void {
+    this.clearLoadWatchdog();
     if (this.hls) {
       try {
         this.hls.stopLoad();
@@ -182,6 +191,7 @@ export class AudioService {
     });
 
     this.audio.addEventListener('canplay', () => {
+      this.clearLoadWatchdog();
       if (this.isBuffering) {
         this.isBuffering = false;
         this.notify();
@@ -465,6 +475,12 @@ export class AudioService {
     (track as any).isPreview = candidate.snipped;
     const streamUrl = candidate.url;
 
+    this.loadWatchdogTimer = setTimeout(() => {
+      if (sessionId === this.currentPlaySessionId && this.isBuffering) {
+        this.tryFallbackOrFail(sessionId, 'Таймаут загрузки аудиопотока');
+      }
+    }, 8000);
+
     if ((streamUrl.includes('.m3u8') || candidate.protocol === 'hls') && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
@@ -472,12 +488,12 @@ export class AudioService {
         maxBufferLength: 45,
         maxMaxBufferLength: 90,
         maxBufferSize: 60 * 1000 * 1000,
-        manifestLoadingTimeOut: 12000,
-        manifestLoadingMaxRetry: 3,
-        manifestLoadingRetryDelay: 700,
-        fragLoadingTimeOut: 16000,
-        fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 700,
+        manifestLoadingTimeOut: 6000,
+        manifestLoadingMaxRetry: 1,
+        manifestLoadingRetryDelay: 400,
+        fragLoadingTimeOut: 8000,
+        fragLoadingMaxRetry: 2,
+        fragLoadingRetryDelay: 400,
       });
       this.hls = hls;
 

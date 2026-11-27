@@ -75,7 +75,7 @@ export class SoundCloudApi {
         method: init?.method || 'GET',
         headers,
         body: typeof init?.body === 'string' ? init.body : undefined,
-        timeoutMs: 14000,
+        timeoutMs: 6500,
       });
       if (res.status === 0) return null;
       return new Response(res.body, {
@@ -88,7 +88,7 @@ export class SoundCloudApi {
     }
   }
 
-  private async fetchWithRetry(url: string, init?: RequestInit, retries: number = 3): Promise<Response> {
+  private async fetchWithRetry(url: string, init?: RequestInit, retries: number = 2): Promise<Response> {
     let lastError: any = null;
     let currentUrl = url;
     let refreshedClientId = false;
@@ -96,7 +96,7 @@ export class SoundCloudApi {
     for (let attempt = 0; attempt < retries; attempt++) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
         let res: Response;
         try {
           res = await fetch(currentUrl, {
@@ -143,7 +143,7 @@ export class SoundCloudApi {
       }
 
       if (attempt < retries - 1) {
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
       }
     }
 
@@ -368,7 +368,7 @@ export class SoundCloudApi {
           url.searchParams.set('track_authorization', track.track_authorization);
         }
 
-        const res = await this.fetchWithRetry(url.toString(), undefined, 2);
+        const res = await this.fetchWithRetry(url.toString(), undefined, 1);
         if (!res.ok) continue;
 
         const data = await res.json();
