@@ -2,7 +2,7 @@
   "name": "soundcloud-client",
   "private": true,
   "version": "1.0.0",
-  "author": "SoundCloud Desktop",
+  "author": "netc4lc <netc4lc@users.noreply.github.com>",
   "description": "Authentic, high-performance SoundCloud Desktop Client",
   "main": "electron/main.cjs",
   "type": "module",
