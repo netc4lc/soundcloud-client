@@ -275,8 +275,8 @@ export default function LibraryView({
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="h-12 w-12 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
-                      <Play size={20} fill="white" className="ml-0.5 text-white" />
+                    <div className="h-12 w-12 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
+                      <Play size={20} fill="currentColor" className="ml-0.5" />
                     </div>
                   </div>
                 </div>
@@ -410,8 +410,8 @@ export default function LibraryView({
                       className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div className="h-12 w-12 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
-                        <Play size={20} fill="white" className="ml-0.5 text-white" />
+                      <div className="h-12 w-12 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
+                        <Play size={20} fill="currentColor" className="ml-0.5" />
                       </div>
                     </div>
                   </div>

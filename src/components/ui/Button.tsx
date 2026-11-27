@@ -20,7 +20,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center font-bold rounded-full transition-all duration-150 active:scale-[0.98] focus:outline-none disabled:opacity-40 disabled:pointer-events-none select-none';
+    'inline-flex items-center justify-center font-bold rounded-full transition-all duration-150 active:scale-[0.98] focus:outline-none disabled:opacity-40 disabled:pointer-events-none select-none whitespace-nowrap shrink-0';
 
   const variants = {
     primary:
@@ -35,7 +35,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   const sizes = {
     sm: 'text-xs px-3.5 py-1.5 gap-1.5',
-    md: 'text-xs sm:text-sm px-4.5 py-2 gap-2',
+    md: 'text-xs sm:text-sm px-4 py-2 gap-2',
     lg: 'text-sm sm:text-base px-6 py-2.5 gap-2.5',
   };
 
