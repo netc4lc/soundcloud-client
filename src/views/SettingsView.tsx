@@ -67,6 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
   const [wallpaperGenre, setWallpaperGenre] = useState<string>('All');
   const [wallpaperSearch, setWallpaperSearch] = useState('');
   const [hoveredVideoId, setHoveredVideoId] = useState<string | null>(null);
+  const [brokenWallpaperIds, setBrokenWallpaperIds] = useState<Set<string>>(new Set());
 
   const filteredWallpapers = useMemo(() => {
     return ALL_WALLPAPERS.filter((w) => {
@@ -534,6 +535,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
               ) : pinterestResults.length > 0 ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 max-h-[480px] overflow-y-auto pr-1">
                   {pinterestResults.map((item) => {
+                    if (brokenWallpaperIds.has(item.id)) return null;
                     const isSelected = bgConfig.url === item.url;
                     const isHovered = hoveredVideoId === item.id;
                     const isVideo = item.type === 'video' || /\.(mp4|webm)(\?.*)?$/i.test(item.url);
@@ -543,16 +545,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                     return (
                       <div
                         key={item.id}
-                        onClick={() =>
+                        onClick={async () => {
+                          if ((pinterestAnimated || isGif) && item.source && item.source.includes('pinterest.com/pin/')) {
+                            const resolved = await pinterestService.resolveUrl(item.source);
+                            if (resolved.success && resolved.url) {
+                              handleApplyBackground({
+                                ...bgConfig,
+                                type: resolved.type === 'video' ? 'video' : 'image',
+                                url: resolved.url,
+                              });
+                              return;
+                            }
+                          }
                           handleApplyBackground({
                             ...bgConfig,
                             type: isVideo ? 'video' : 'image',
                             url: item.url,
-                          })
-                        }
+                          });
+                        }}
                         onMouseEnter={() => setHoveredVideoId(item.id)}
                         onMouseLeave={() => setHoveredVideoId(null)}
-                        className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] shadow-md ${
+                        className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] shadow-md bg-sc-bg-elevated ${
                           isSelected
                             ? 'border-red-500 ring-2 ring-red-500 shadow-red-500/25'
                             : 'border-sc-border hover:border-red-500/60'
@@ -560,9 +573,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                       >
                         <img
                           src={isGif && isHovered ? item.url : (item.thumbnail || item.url)}
-                          alt={item.title}
+                          alt=""
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           loading="lazy"
+                          onError={() => {
+                            setBrokenWallpaperIds((prev) => {
+                              const next = new Set(prev);
+                              next.add(item.id);
+                              return next;
+                            });
+                          }}
                         />
                         {isVideo && isHovered && (
                           <video

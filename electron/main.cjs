@@ -804,9 +804,18 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
       })
       .slice(0, 24);
 
-    return await Promise.all(
+    const resolved = await Promise.all(
       filtered.map(async (item, index) => {
         const fullUrl = await resolvePinimgOriginal(item.image);
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 1800);
+          const headRes = await fetch(fullUrl, { method: 'HEAD', signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!headRes.ok) return null;
+        } catch {
+          return null;
+        }
 
         let thumbUrl = item.thumbnail || fullUrl;
         if (thumbUrl.includes('bing.net') && fullUrl.includes('pinimg.com')) {
@@ -817,10 +826,13 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
 
         const isVideo = /\.(mp4|webm)$/i.test(fullUrl);
         const isGif = /\.(gif)$/i.test(fullUrl) || !!animated;
+        const cleanTitle = (item.title || 'Wallpaper')
+          .replace(/\|.*|Etsy.*|-.*|Pinterest|Photo by .* on .*|Pin by .* on .*/gi, '')
+          .trim() || 'Wallpaper';
 
         return {
           id: `pin-${Date.now()}-${index}`,
-          title: (item.title || 'Pinterest Aesthetic').replace(/\|.*|Etsy.*|-.*|Pinterest/gi, '').trim(),
+          title: cleanTitle,
           url: fullUrl,
           thumbnail: thumbUrl,
           width: item.width,
@@ -831,6 +843,7 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
         };
       })
     );
+    return resolved.filter(Boolean);
   } catch (err) {
     console.error('Electron Pinterest search error:', err);
     return [];
