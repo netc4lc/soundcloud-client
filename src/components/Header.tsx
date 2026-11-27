@@ -477,7 +477,7 @@ export default function Header({
 
       {isElectron && !isMac && (
         <div
-          className="flex items-center h-14 -mr-4 ml-1 shrink-0 z-50 select-none"
+          className="flex items-center h-14 -mr-2 ml-1 shrink-0 z-50 select-none"
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
           <button

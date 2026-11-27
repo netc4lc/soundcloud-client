@@ -28,7 +28,7 @@ export const Tabs: React.FC<TabsProps> = ({
     return (
       <div
         className={twMerge(
-          'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2 p-2 rounded-sc-card bg-sc-surface border border-sc-border select-none',
+          'flex flex-wrap items-center gap-2 p-2 rounded-sc-card bg-sc-surface border border-sc-border select-none',
           className
         )}
       >
@@ -39,7 +39,7 @@ export const Tabs: React.FC<TabsProps> = ({
               key={tab.id}
               onClick={() => onChange(tab.id)}
               className={clsx(
-                'px-3 py-2.5 rounded-sc text-xs font-semibold transition-all duration-150 flex items-center justify-center gap-2 outline-none select-none text-center border',
+                'px-3.5 py-2 rounded-sc text-xs font-semibold transition-all duration-150 flex items-center justify-center gap-2 outline-none select-none whitespace-nowrap border',
                 isActive
                   ? 'bg-sc-surface-2 text-white shadow-sm border-sc-border-strong ring-1 ring-white/10'
                   : 'bg-sc-surface-2/40 border-sc-border/60 text-sc-text-secondary hover:text-white hover:bg-sc-surface-2 hover:border-sc-border'

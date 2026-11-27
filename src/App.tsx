@@ -58,6 +58,7 @@ function AppContent() {
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [customBg, setCustomBg] = useState<CustomBackground>(themeService.getBackground());
+  const [themeAccent, setThemeAccent] = useState<string>(() => themeService.getTheme()?.colors?.accent || '#ff5500');
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [currentLyricsData, setCurrentLyricsData] = useState<LyricsData | null>(null);
 
@@ -344,7 +345,7 @@ function AppContent() {
       duration,
       activeLyric: activeLyricInfo.activeLyric,
       nextLyric: activeLyricInfo.nextLyric,
-      themeAccent: themeService.getTheme()?.colors?.accent || '#ff5500',
+      themeAccent,
       volume,
       speed,
     };
@@ -357,7 +358,7 @@ function AppContent() {
       bc.postMessage({ type: 'state', payload: overlayState });
       bc.close();
     } catch {}
-  }, [currentTrack, isPlaying, progress, currentTime, duration, activeLyricInfo, volume, speed]);
+  }, [currentTrack, isPlaying, progress, currentTime, duration, activeLyricInfo, themeAccent, volume, speed]);
 
   useEffect(() => {
     let lastCmdAction = '';
@@ -516,6 +517,7 @@ function AppContent() {
 
     const unsubTheme = themeService.subscribe(() => {
       setCustomBg(themeService.getBackground());
+      setThemeAccent(themeService.getTheme()?.colors?.accent || '#ff5500');
     });
 
     const unsubLikes = soundcloudApi.subscribeLikes((trackId, isLiked) => {
