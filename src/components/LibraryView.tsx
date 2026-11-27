@@ -1,0 +1,464 @@
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Playlist, Track, UserProfile } from '@/types';
+import { soundcloudApi } from '@/services/api';
+import { useI18n } from '@/services/i18n';
+import { Play, Heart, Clock, ListMusic, Sparkles, Loader2, ArrowLeft, Users, Plus, BadgeCheck } from 'lucide-react';
+import TrackList from './TrackList';
+
+interface LibraryViewProps {
+  currentTrackId: number | null;
+  isPlaying: boolean;
+  downloadingIds: Set<number>;
+  onTrackPlay: (track: Track, list?: Track[]) => void;
+  onLikeToggle: (id: number) => void;
+  onDownload: (id: number) => void;
+  onSelectPlaylist: (playlist: Playlist) => void;
+  onOpenComments?: (track: Track) => void;
+}
+
+export default function LibraryView({
+  currentTrackId,
+  isPlaying,
+  downloadingIds,
+  onTrackPlay,
+  onLikeToggle,
+  onDownload,
+  onSelectPlaylist,
+  onOpenComments,
+}: LibraryViewProps) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<'overview' | 'playlists' | 'likes' | 'following' | 'history'>('overview');
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [likes, setLikes] = useState<Track[]>([]);
+  const [history, setHistory] = useState<Track[]>([]);
+  const [following, setFollowing] = useState<UserProfile[]>([]);
+  const [trending, setTrending] = useState<Track[]>([]);
+  const [selectedPlaylistView, setSelectedPlaylistView] = useState<Playlist | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
+
+  const reloadData = (silent = false) => {
+    if (!silent) setLoading(true);
+    Promise.all([
+      soundcloudApi.getUserPlaylists(),
+      soundcloudApi.getUserLikes(),
+      soundcloudApi.getUserPlayHistory(),
+      soundcloudApi.getTrendingTracks(),
+      soundcloudApi.getFollowingArtists(),
+    ]).then(([pList, lList, hList, tList, fList]) => {
+      setPlaylists(pList);
+      setLikes(lList);
+      setHistory(hList);
+      setTrending(tList);
+      setFollowing(fList);
+      if (!silent) setLoading(false);
+    }).catch(() => {
+      if (!silent) setLoading(false);
+    });
+  };
+
+  const handleCreatePlaylist = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPlaylistTitle.trim()) return;
+    const created = soundcloudApi.createCustomPlaylist(newPlaylistTitle);
+    setPlaylists((prev) => [created, ...prev]);
+    setNewPlaylistTitle('');
+  };
+
+  useEffect(() => {
+    reloadData();
+    const unsub = soundcloudApi.subscribeLikes((trackId, isLiked) => {
+      setLikes((prev) => {
+        if (isLiked) {
+          const found = soundcloudApi.getTrack(trackId);
+          if (found && !prev.some((t) => t.id === trackId)) {
+            return [{ ...found, liked: true }, ...prev];
+          }
+          return prev.map((t) => (t.id === trackId ? { ...t, liked: true } : t));
+        } else {
+          return prev.filter((t) => t.id !== trackId);
+        }
+      });
+    });
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') reloadData(true);
+    }, 120000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reloadData(true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      unsub();
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const handlePlaylistClick = (p: Playlist) => {
+    setSelectedPlaylistView(p);
+  };
+
+  const handlePlayEntirePlaylist = (p: Playlist) => {
+    if (p.tracks.length > 0) {
+      onSelectPlaylist(p);
+    }
+  };
+
+  if (selectedPlaylistView) {
+    return (
+      <div className="p-8 max-w-7xl mx-auto pb-32">
+        <button
+          onClick={() => setSelectedPlaylistView(null)}
+          className="flex items-center gap-2 text-xs font-bold text-sc-text-secondary hover:text-white mb-6 transition-colors"
+        >
+          <ArrowLeft size={16} />
+          {t('backToLibrary')}
+        </button>
+
+        <div className="flex flex-col md:flex-row items-start md:items-end gap-6 mb-8 border-b border-sc-border pb-8">
+          <img
+            src={selectedPlaylistView.artwork}
+            alt={selectedPlaylistView.title}
+            className="w-48 h-48 rounded-sc object-cover border border-sc-border shadow-2xl shrink-0"
+          />
+          <div className="flex-1 min-w-0">
+            <span className="text-xs uppercase font-extrabold tracking-wider text-sc-accent">
+              {t('playlists')}
+            </span>
+            <h1 className="text-3xl md:text-4xl font-black text-white mt-1 mb-2 break-words">
+              {selectedPlaylistView.title}
+            </h1>
+            <p className="text-sm text-sc-text-secondary mb-4">
+              {t('curatedBy')} <span className="text-white font-semibold">{selectedPlaylistView.artist}</span> • {selectedPlaylistView.tracks.length} {t('tracksCount')}
+            </p>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => handlePlayEntirePlaylist(selectedPlaylistView)}
+                className="flex items-center gap-2 rounded-sc bg-sc-accent px-6 py-2.5 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
+              >
+                <Play size={16} fill="white" />
+                {t('playAll')}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <TrackList
+          tracks={selectedPlaylistView.tracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onTrackPlay={onTrackPlay}
+          onLikeToggle={onLikeToggle}
+          downloadingIds={downloadingIds}
+          onDownload={onDownload}
+          onOpenComments={onOpenComments}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-8 max-w-7xl mx-auto pb-32">
+      <div className="border-b border-sc-border pb-6 mb-8">
+        <h1 className="text-3xl font-extrabold text-white flex items-center gap-3">
+          <ListMusic className="text-sc-accent" size={32} />
+          {t('libraryTitle')}
+        </h1>
+        <p className="text-sm text-sc-text-secondary mt-1">
+          {t('librarySubtitle')}
+        </p>
+
+        <div className="flex items-center gap-2 mt-6">
+          <button
+            onClick={() => setTab('overview')}
+            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all ${
+              tab === 'overview'
+                ? 'bg-sc-accent text-white shadow-md'
+                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+            }`}
+          >
+            {t('overviewTab')}
+          </button>
+          <button
+            onClick={() => setTab('playlists')}
+            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              tab === 'playlists'
+                ? 'bg-sc-accent text-white shadow-md'
+                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+            }`}
+          >
+            <ListMusic size={13} />
+            {t('playlistsTab')} ({playlists.length})
+          </button>
+          <button
+            onClick={() => setTab('likes')}
+            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              tab === 'likes'
+                ? 'bg-sc-accent text-white shadow-md'
+                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+            }`}
+          >
+            <Heart size={13} />
+            {t('likedTab')} ({likes.length})
+          </button>
+          <button
+            onClick={() => setTab('following')}
+            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              tab === 'following'
+                ? 'bg-sc-accent text-white shadow-md'
+                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+            }`}
+          >
+            <Users size={13} />
+            {t('followingArtists')} ({following.length})
+          </button>
+          <button
+            onClick={() => setTab('history')}
+            className={`px-4 py-1.5 rounded-sc text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              tab === 'history'
+                ? 'bg-sc-accent text-white shadow-md'
+                : 'bg-sc-surface border border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
+            }`}
+          >
+            <Clock size={13} />
+            {t('historyTab')} ({history.length})
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-24 text-sc-text-secondary">
+          <Loader2 size={32} className="animate-spin-slow text-sc-accent mb-3" />
+          <p className="text-sm">{t('loadingLibrary')}</p>
+        </div>
+      ) : tab === 'playlists' ? (
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <Sparkles className="text-sc-accent" size={18} />
+              {t('featuredPlaylists')}
+            </h2>
+
+            <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newPlaylistTitle}
+                onChange={(e) => setNewPlaylistTitle(e.target.value)}
+                placeholder="Новый плейлист..."
+                className="rounded-sc border border-sc-border bg-sc-surface px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="flex items-center gap-1 rounded-sc bg-sc-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-sc-accent-hover transition-colors"
+              >
+                <Plus size={13} />
+                <span>Создать</span>
+              </button>
+            </form>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
+            {playlists.map((p) => (
+              <div
+                key={p.id}
+                onClick={() => handlePlaylistClick(p)}
+                className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3.5 transition-all hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-1 shadow-lg"
+              >
+                <div className="relative aspect-square rounded-sc overflow-hidden mb-3 border border-sc-border">
+                  <img
+                    src={p.artwork}
+                    alt={p.title}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="h-12 w-12 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
+                      <Play size={20} fill="white" className="ml-0.5 text-white" />
+                    </div>
+                  </div>
+                </div>
+
+                <h4 className="text-sm font-bold text-white truncate">{p.title}</h4>
+                <p className="text-xs text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
+                <span className="text-[11px] text-sc-accent mt-2 inline-block font-medium">
+                  {p.tracks.length} {t('tracksCount')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : tab === 'likes' ? (
+        <div>
+          {likes.length === 0 ? (
+            <div className="space-y-8">
+              <div className="text-center py-12 rounded-sc border border-dashed border-sc-border bg-sc-surface p-8">
+                <Heart size={44} className="text-sc-accent mb-3 mx-auto" />
+                <h3 className="text-lg font-bold text-white">{t('noLikedTracks')}</h3>
+                <p className="text-xs text-sc-text-secondary max-w-sm mx-auto mt-1 mb-4">
+                  {t('noLikedTracksDesc')}
+                </p>
+              </div>
+
+              <div>
+                <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
+                  <Sparkles size={16} className="text-sc-accent" />
+                  {t('trendingToLike')}
+                </h3>
+                <TrackList
+                  tracks={trending}
+                  currentTrackId={currentTrackId}
+                  isPlaying={isPlaying}
+                  onTrackPlay={onTrackPlay}
+                  onLikeToggle={onLikeToggle}
+                  downloadingIds={downloadingIds}
+                  onDownload={onDownload}
+                  onOpenComments={onOpenComments}
+                />
+              </div>
+            </div>
+          ) : (
+            <TrackList
+              tracks={likes}
+              currentTrackId={currentTrackId}
+              isPlaying={isPlaying}
+              onTrackPlay={onTrackPlay}
+              onLikeToggle={onLikeToggle}
+              downloadingIds={downloadingIds}
+              onDownload={onDownload}
+              onOpenComments={onOpenComments}
+            />
+          )}
+        </div>
+      ) : tab === 'following' ? (
+        following.length === 0 ? (
+          <div className="text-center py-14 rounded-sc border border-dashed border-sc-border bg-sc-surface p-8">
+            <Users size={40} className="text-sc-accent mb-3 mx-auto" />
+            <h3 className="text-base font-bold text-white">Вы пока ни на кого не подписаны</h3>
+            <p className="text-xs text-sc-text-secondary max-w-sm mx-auto mt-1">
+              Откройте профиль любого исполнителя и нажмите «Подписаться», чтобы следить за его новинками.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+            {following.map((artist) => (
+              <div
+                key={artist.id}
+                onClick={() => navigate(`/artist/${artist.id}`)}
+                className="group cursor-pointer rounded-sc-card border border-sc-border bg-sc-surface p-4 text-center hover:border-sc-accent hover:bg-sc-hover transition-all flex flex-col items-center"
+              >
+                <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-sc-border mb-3 bg-sc-bg">
+                  {artist.avatar_url ? (
+                    <img src={artist.avatar_url} alt={artist.username} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-2xl font-bold text-white">
+                      {artist.username.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center justify-center gap-1 max-w-full">
+                  <span className="text-xs font-bold text-white truncate">{artist.username}</span>
+                  {artist.verified && <BadgeCheck size={13} className="text-blue-400 shrink-0" />}
+                </div>
+                <span className="text-[11px] text-sc-text-secondary mt-1">
+                  {artist.followers_count ? `${artist.followers_count.toLocaleString()} подп.` : `${artist.track_count || 0} треков`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )
+      ) : tab === 'history' ? (
+        <TrackList
+          tracks={history}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onTrackPlay={onTrackPlay}
+          onLikeToggle={onLikeToggle}
+          downloadingIds={downloadingIds}
+          onDownload={onDownload}
+          onOpenComments={onOpenComments}
+        />
+      ) : (
+        <div className="space-y-12">
+          <section>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Sparkles className="text-sc-accent" size={18} />
+                {t('featuredPlaylists')}
+              </h2>
+              <button
+                onClick={() => setTab('playlists')}
+                className="text-xs text-sc-accent hover:underline font-semibold"
+              >
+                {t('viewAll')} ({playlists.length})
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
+              {playlists.slice(0, 5).map((p) => (
+                <div
+                  key={p.id}
+                  onClick={() => handlePlaylistClick(p)}
+                  className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3.5 transition-all hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-1 shadow-lg"
+                >
+                  <div className="relative aspect-square rounded-sc overflow-hidden mb-3 border border-sc-border">
+                    <img
+                      src={p.artwork}
+                      alt={p.title}
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                      <div className="h-12 w-12 rounded-full bg-sc-accent flex items-center justify-center shadow-xl">
+                        <Play size={20} fill="white" className="ml-0.5 text-white" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <h4 className="text-sm font-bold text-white truncate">{p.title}</h4>
+                  <p className="text-xs text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
+                  <span className="text-[11px] text-sc-accent mt-2 inline-block font-medium">
+                    {p.tracks.length} {t('tracksCount')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Heart className="text-sc-accent" size={18} />
+                {t('likedTracks')} ({likes.length})
+              </h2>
+              <button
+                onClick={() => setTab('likes')}
+                className="text-xs text-sc-accent hover:underline font-semibold"
+              >
+                {t('viewAll')}
+              </button>
+            </div>
+
+            {likes.length === 0 ? (
+              <div className="rounded-sc border border-sc-border bg-sc-surface p-6 text-center">
+                <p className="text-sm text-sc-text-secondary">{t('noLikedTracks')}</p>
+              </div>
+            ) : (
+              <TrackList
+                tracks={likes.slice(0, 8)}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                onTrackPlay={onTrackPlay}
+                onLikeToggle={onLikeToggle}
+                downloadingIds={downloadingIds}
+                onDownload={onDownload}
+                onOpenComments={onOpenComments}
+              />
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
