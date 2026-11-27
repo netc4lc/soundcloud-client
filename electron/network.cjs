@@ -14,6 +14,7 @@ class BuiltinBypassProxy {
     this.port = 8899;
     this.running = false;
     this.dnsCache = new Map();
+    this.inFlightDns = new Map();
     this.activeSockets = new Set();
   }
 
@@ -26,15 +27,19 @@ class BuiltinBypassProxy {
       return cached.ip;
     }
 
-    const providers = [
-      { host: '1.1.1.1', servername: 'cloudflare-dns.com', path: `/dns-query?name=${encodeURIComponent(hostname)}&type=A` },
-      { host: '8.8.8.8', servername: 'dns.google', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
-      { host: '94.140.14.14', servername: 'dns.adguard-dns.com', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
-    ];
+    if (this.inFlightDns.has(hostname)) {
+      return this.inFlightDns.get(hostname);
+    }
 
-    for (const p of providers) {
-      try {
-        const ip = await new Promise((resolve, reject) => {
+    const promise = (async () => {
+      const providers = [
+        { host: '1.1.1.1', servername: 'cloudflare-dns.com', path: `/dns-query?name=${encodeURIComponent(hostname)}&type=A` },
+        { host: '8.8.8.8', servername: 'dns.google', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
+        { host: '94.140.14.14', servername: 'dns.adguard-dns.com', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
+      ];
+
+      const queryProvider = (p) =>
+        new Promise((resolve, reject) => {
           const req = https.request(
             {
               host: p.host,
@@ -42,7 +47,7 @@ class BuiltinBypassProxy {
               path: p.path,
               method: 'GET',
               servername: p.servername,
-              timeout: 3500,
+              timeout: 1800,
               headers: {
                 Accept: 'application/dns-json',
                 Host: p.servername,
@@ -73,48 +78,45 @@ class BuiltinBypassProxy {
           req.end();
         });
 
+      try {
+        const ip = await Promise.any(providers.map(queryProvider));
         if (ip) {
           this.dnsCache.set(hostname, { ip, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
           return ip;
         }
       } catch {}
-    }
 
-    return new Promise((resolve, reject) => {
-      dns.lookup(hostname, { family: 4 }, (err, address) => {
-        if (err || !address) return reject(err || new Error('DNS lookup failed'));
-        this.dnsCache.set(hostname, { ip: address, expiresAt: Date.now() + 60000 });
-        resolve(address);
+      return new Promise((resolve, reject) => {
+        dns.lookup(hostname, { family: 4 }, (err, address) => {
+          if (err || !address) return reject(err || new Error('DNS lookup failed'));
+          this.dnsCache.set(hostname, { ip: address, expiresAt: Date.now() + 60000 });
+          resolve(address);
+        });
       });
-    });
+    })();
+
+    this.inFlightDns.set(hostname, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightDns.delete(hostname);
+    }
   }
 
   writeFragmentedClientHello(remoteSocket, chunk) {
-
     if (!chunk || chunk.length < 16 || chunk[0] !== 0x16) {
       remoteSocket.write(chunk);
       return;
     }
-    const splitPoints = [2, 8, 20, 36];
-    const parts = [];
-    let prev = 0;
-    for (const pt of splitPoints) {
-      if (pt < chunk.length) {
-        parts.push(chunk.subarray(prev, pt));
-        prev = pt;
+    const splitAt = Math.min(8, Math.floor(chunk.length / 2));
+    const first = chunk.subarray(0, splitAt);
+    const rest = chunk.subarray(splitAt);
+    remoteSocket.write(first);
+    setImmediate(() => {
+      if (!remoteSocket.destroyed) {
+        remoteSocket.write(rest);
       }
-    }
-    parts.push(chunk.subarray(prev));
-
-    let idx = 0;
-    const sendNext = () => {
-      if (remoteSocket.destroyed || idx >= parts.length) return;
-      remoteSocket.write(parts[idx++]);
-      if (idx < parts.length) {
-        setTimeout(sendNext, 1);
-      }
-    };
-    sendNext();
+    });
   }
 
   async handleConnect(req, clientSocket, head) {
@@ -127,7 +129,7 @@ class BuiltinBypassProxy {
       const targetIp = await this.resolveViaDoH(hostname);
       remoteSocket = netSocket.connect({ host: targetIp, port });
       remoteSocket.setNoDelay(true);
-      remoteSocket.setTimeout(25000);
+      remoteSocket.setTimeout(60000);
       clientSocket.setNoDelay(true);
 
       this.activeSockets.add(remoteSocket);

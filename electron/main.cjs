@@ -293,6 +293,26 @@ async function applyNetworkRoute(overrideSettings = null) {
     }
   } catch {}
 
+  try {
+    if (typeof app.configureHostResolver === 'function') {
+      if (vpnActive) {
+        app.configureHostResolver({ secureDnsMode: 'off' });
+      } else if (settings.dohEnabled !== false) {
+        app.configureHostResolver({
+          enableBuiltInResolver: true,
+          secureDnsMode: 'automatic',
+          secureDnsServers: [
+            'https://cloudflare-dns.com/dns-query',
+            'https://dns.google/dns-query',
+            'https://dns.adguard-dns.com/dns-query',
+          ],
+        });
+      } else {
+        app.configureHostResolver({ secureDnsMode: 'off' });
+      }
+    }
+  } catch {}
+
   const prevSignature = JSON.stringify(activeNetworkStatus);
   activeNetworkStatus = {
     mode,
@@ -311,12 +331,12 @@ async function applyNetworkRoute(overrideSettings = null) {
 }
 
 const __netSettings = loadNetworkSettings();
-if (__netSettings.dohEnabled !== false) {
+if (__netSettings.dohEnabled !== false && __netSettings.mode !== 'manual') {
   try {
     app.commandLine.appendSwitch('enable-features', 'DnsOverHttps');
     app.commandLine.appendSwitch(
       'dns-over-https-templates',
-      'https://dns.adguard-dns.com/dns-query{?dns}'
+      'https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.adguard-dns.com/dns-query'
     );
   } catch {}
 }
