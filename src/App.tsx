@@ -13,7 +13,6 @@ import LibraryView from '@/components/LibraryView';
 import PlaylistsView from '@/components/PlaylistsView';
 import CommentsModal from '@/components/CommentsModal';
 import LyricsModal from '@/components/LyricsModal';
-import ThemeSettingsModal from '@/components/ThemeSettingsModal';
 import DesktopOverlay from '@/components/DesktopOverlay';
 import { FeedView, SearchResultsView, SettingsView, TrackPageView, ArtistView, PlaylistDetailView } from '@/views';
 import { Track, Playlist, DownloadItem, UserProfile, Comment, ToastNotification, OverlayState, LyricsData } from '@/types';
@@ -56,7 +55,6 @@ function AppContent() {
   const [currentTrackComments, setCurrentTrackComments] = useState<Comment[]>([]);
   const [isCommentsOpen, setIsCommentsOpen] = useState(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
-  const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [customBg, setCustomBg] = useState<CustomBackground>(themeService.getBackground());
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
@@ -818,7 +816,6 @@ function AppContent() {
 
       <Header
         onOpenLogin={() => setIsLoginModalOpen(true)}
-        onOpenThemeSettings={() => setIsThemeModalOpen(true)}
         activeDownloadsCount={downloadingIds.size}
       />
 
@@ -1052,11 +1049,6 @@ function AppContent() {
             audioService.seek(sec / currentTrack.duration);
           }
         }}
-      />
-
-      <ThemeSettingsModal
-        isOpen={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
       />
 
       <div className="fixed bottom-24 right-6 z-50 flex flex-col gap-2 pointer-events-none">

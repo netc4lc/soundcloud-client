@@ -266,7 +266,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
               <span>Палитра оформления</span>
             </h2>
             <p className="text-xs text-sc-text-secondary mt-1">
-              Комфортные спокойные темные поверхности с индивидуальным акцентным цветом
+              Тёмные темы оформления и акцентный цвет интерфейса
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 mt-4">
@@ -318,7 +318,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                 <span>{t('customBackground')}</span>
               </h2>
               <p className="text-xs text-sc-text-secondary mt-0.5">
-                Поиск обоев в Pinterest, живые MP4/GIF циклы, 4K обои и тонкая настройка резкости
+                Выбор фона: локальный файл, галерея 8K или поиск Pinterest
               </p>
             </div>
             {bgConfig.type !== 'none' && (
@@ -385,8 +385,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                   : 'bg-transparent border-transparent text-sc-text-secondary hover:text-white hover:bg-sc-surface-2/50'
               }`}
             >
-              <Sparkles size={14} className={bgSubTab === 'curated' ? 'text-sc-accent' : 'text-sc-text-tertiary'} />
-              <span>Обои галереи (57+)</span>
+              <ImageIcon size={14} className={bgSubTab === 'curated' ? 'text-sc-accent' : 'text-sc-text-tertiary'} />
+              <span>Галерея обоев ({ALL_WALLPAPERS.length})</span>
             </button>
 
             <button

@@ -23,7 +23,6 @@ import { useI18n } from '@/services/i18n';
 
 interface HeaderProps {
   onOpenLogin: () => void;
-  onOpenThemeSettings?: () => void;
   activeDownloadsCount?: number;
 }
 
@@ -31,7 +30,6 @@ const RECENT_SEARCHES_KEY = 'sc_recent_searches';
 
 export default function Header({
   onOpenLogin,
-  onOpenThemeSettings,
   activeDownloadsCount = 0,
 }: HeaderProps) {
   const { lang, t, toggleLanguage } = useI18n();
@@ -291,7 +289,7 @@ export default function Header({
         )}
 
         {searchFocused && recentSearches.length > 0 && (
-          <div className="absolute left-0 right-0 top-10 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50">
+          <div className="absolute left-0 right-0 top-10 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50">
             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-sc-text-tertiary">
               Недавние запросы
             </div>
@@ -419,7 +417,7 @@ export default function Header({
                   className="fixed inset-0 z-40"
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="absolute right-0 top-10 w-48 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div className="absolute right-0 top-10 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
                   <button
                     onClick={() => {
                       setDropdownOpen(false);
@@ -433,11 +431,7 @@ export default function Header({
                   <button
                     onClick={() => {
                       setDropdownOpen(false);
-                      if (onOpenThemeSettings) {
-                        onOpenThemeSettings();
-                      } else {
-                        navigate('/settings');
-                      }
+                      navigate('/settings');
                     }}
                     className="w-full px-3.5 py-2 text-left text-xs text-sc-text-secondary hover:bg-sc-hover hover:text-white flex items-center gap-2.5 transition-colors"
                   >
