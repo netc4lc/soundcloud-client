@@ -21,7 +21,7 @@ export const Skeleton: React.FC<SkeletonProps> = ({
     <div
       className={twMerge(
         clsx(
-          'bg-[#222222] animate-pulse relative overflow-hidden',
+          'bg-sc-surface-2 animate-pulse relative overflow-hidden',
           variants[variant],
           className
         )

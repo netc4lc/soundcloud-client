@@ -39,3 +39,23 @@ export function genWaveform(seed: number): number[] {
   }
   return bars;
 }
+
+export async function safeJson<T = any>(res: Response, fallback: T | null = null): Promise<T | null> {
+  try {
+    if (!res || !res.ok) return fallback;
+    const text = await res.text();
+    if (!text) return fallback;
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}

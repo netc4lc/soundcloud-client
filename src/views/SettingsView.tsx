@@ -426,7 +426,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                         if (e.key === 'Enter') handleSearchPinterest();
                       }}
                       placeholder="Поиск обоев: anime lofi, dark cyberpunk, rain aesthetic..."
-                      className="w-full rounded-sc border border-sc-border bg-[#141418] py-2 pl-9 pr-3 text-xs text-white placeholder:text-sc-text-tertiary focus:border-red-500 focus:outline-none transition-all shadow-sm"
+                      className="w-full rounded-sc border border-sc-border bg-sc-bg-elevated py-2 pl-9 pr-3 text-xs text-white placeholder:text-sc-text-tertiary focus:border-red-500 focus:outline-none transition-all shadow-sm"
                     />
                   </div>
 
@@ -497,7 +497,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                       if (e.key === 'Enter') handleResolvePinterestLink();
                     }}
                     placeholder="https://pinterest.com/pin/123456789/ или https://pin.it/..."
-                    className="flex-1 rounded-sc border border-sc-border bg-[#141418] px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-red-500 focus:outline-none"
+                    className="flex-1 rounded-sc border border-sc-border bg-sc-bg-elevated px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-red-500 focus:outline-none"
                   />
                   <Button
                     size="sm"
@@ -660,7 +660,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
                     value={wallpaperSearch}
                     onChange={(e) => setWallpaperSearch(e.target.value)}
                     placeholder="Фильтр по названию..."
-                    className="w-full rounded-sc border border-sc-border bg-[#141418] py-1 pl-8 pr-2.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
+                    className="w-full rounded-sc border border-sc-border bg-sc-bg-elevated py-1 pl-8 pr-2.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
                   />
                 </div>
               </div>

@@ -434,7 +434,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
       ) : (
         <div className="max-w-2xl rounded-sc border border-sc-border bg-sc-surface p-6 space-y-4">
           <h3 className="text-sm font-bold text-white">{t('artistAbout')}</h3>
-          <p className="text-xs text-[#cccccc] leading-relaxed whitespace-pre-wrap font-sans">
+          <p className="text-xs text-sc-text-secondary leading-relaxed whitespace-pre-wrap font-sans">
             {artist?.description}
           </p>
           {artist?.permalink_url && (

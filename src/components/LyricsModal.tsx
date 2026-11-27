@@ -198,7 +198,7 @@ export default function LyricsModal({
               <span className="text-[11px] text-sc-text-secondary mr-1">{t('syncDelay')}</span>
               <button
                 onClick={() => handleAdjustOffset(-0.25)}
-                className="px-2 py-0.5 rounded bg-[#1c1c1c] border border-sc-border text-[10px] font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
+                className="px-2 py-0.5 rounded bg-sc-surface-2 border border-sc-border text-[10px] font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
               >
                 -0.25s
               </button>
@@ -207,7 +207,7 @@ export default function LyricsModal({
               </span>
               <button
                 onClick={() => handleAdjustOffset(0.25)}
-                className="px-2 py-0.5 rounded bg-[#1c1c1c] border border-sc-border text-[10px] font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
+                className="px-2 py-0.5 rounded bg-sc-surface-2 border border-sc-border text-[10px] font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
               >
                 +0.25s
               </button>
@@ -246,7 +246,7 @@ export default function LyricsModal({
                 onChange={(e) => setCustomText(e.target.value)}
                 placeholder="[00:15.00] Lyrics line 1..."
                 rows={12}
-                className="w-full rounded-sc border border-sc-border bg-[#181818] p-3 text-xs text-white placeholder:text-sc-text-secondary/50 focus:border-sc-accent focus:outline-none font-sans leading-relaxed"
+                className="w-full rounded-sc border border-sc-border bg-sc-surface p-3 text-xs text-white placeholder:text-sc-text-secondary/50 focus:border-sc-accent focus:outline-none font-sans leading-relaxed"
               />
 
               <div className="flex items-center justify-between">
@@ -325,7 +325,7 @@ export default function LyricsModal({
           )}
         </div>
 
-        <div className="border-t border-sc-border px-6 py-3 bg-[#111111] flex items-center justify-between text-[11px] text-sc-text-secondary">
+        <div className="border-t border-sc-border px-6 py-3 bg-sc-bg-elevated flex items-center justify-between text-[11px] text-sc-text-secondary">
           <span className="flex items-center gap-1.5">
             <Music2 size={13} className="text-sc-accent" />
             SoundCloud Desktop

@@ -21,8 +21,8 @@ export const TrackCard: React.FC<TrackCardProps> = ({
   onArtistClick,
 }) => {
   return (
-    <div className="group relative flex flex-col p-2.5 rounded-lg bg-[#181818] hover:bg-[#222222] transition-colors select-none">
-      <div className="relative aspect-square w-full rounded overflow-hidden bg-[#262626] mb-2.5">
+    <div className="group relative flex flex-col p-2.5 rounded-sc bg-sc-surface hover:bg-sc-hover transition-colors select-none border border-transparent hover:border-sc-border">
+      <div className="relative aspect-square w-full rounded overflow-hidden bg-sc-surface-2 mb-2.5">
         <img
           src={track.artwork || '/favicon.png'}
           alt={track.title}
@@ -37,7 +37,7 @@ export const TrackCard: React.FC<TrackCardProps> = ({
             isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           )}
         >
-          <div className="w-11 h-11 rounded-full bg-[#ff5500] hover:bg-[#ff6600] flex items-center justify-center shadow-lg transform transition-transform hover:scale-105">
+          <div className="w-11 h-11 rounded-full bg-sc-accent hover:bg-sc-accent-hover text-sc-text-on-accent flex items-center justify-center shadow-lg transform transition-transform hover:scale-105">
             {isActive && isPlaying ? (
               <Pause size={20} className="text-white fill-white" />
             ) : (

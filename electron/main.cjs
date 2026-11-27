@@ -39,6 +39,14 @@ try {
 let mainWindow = null;
 let overlayWindow = null;
 let cachedOverlayState = null;
+
+function safeSend(win, channel, ...args) {
+  try {
+    if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, ...args);
+    }
+  } catch {}
+}
 let currentProxyRule = null;
 let cachedClientId = 'QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k';
 const builtinBypass = new BuiltinBypassProxy();
@@ -185,9 +193,7 @@ function getSessionProxyConfigForCurrentState() {
 }
 
 function notifyNetworkStatusChanged() {
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-    mainWindow.webContents.send('sc:network-status-changed', activeNetworkStatus);
-  }
+  safeSend(mainWindow, 'sc:network-status-changed', activeNetworkStatus);
 }
 
 async function applyNetworkRoute(overrideSettings = null) {
@@ -504,8 +510,8 @@ function createOverlayWindow() {
   }
 
   overlayWindow.webContents.on('did-finish-load', () => {
-    if (cachedOverlayState && overlayWindow && !overlayWindow.isDestroyed()) {
-      overlayWindow.webContents.send('sc:overlay-state', cachedOverlayState);
+    if (cachedOverlayState) {
+      safeSend(overlayWindow, 'sc:overlay-state', cachedOverlayState);
     }
   });
 
@@ -557,8 +563,8 @@ function createWindow() {
       const win = createOverlayWindow();
       win.showInactive();
       win.setAlwaysOnTop(true, 'screen-saver');
-      if (cachedOverlayState && !win.isDestroyed()) {
-        win.webContents.send('sc:overlay-state', cachedOverlayState);
+      if (cachedOverlayState) {
+        safeSend(win, 'sc:overlay-state', cachedOverlayState);
       }
     } catch {}
   });
@@ -594,9 +600,7 @@ function createWindow() {
 
 ipcMain.on('sc:overlay-sync-state', (event, state) => {
   cachedOverlayState = state;
-  if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.webContents) {
-    overlayWindow.webContents.send('sc:overlay-state', state);
-  }
+  safeSend(overlayWindow, 'sc:overlay-state', state);
 });
 
 ipcMain.on('sc:overlay-action', (event, data) => {
@@ -622,9 +626,7 @@ ipcMain.on('sc:overlay-action', (event, data) => {
     }
     return;
   }
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-    mainWindow.webContents.send('sc:overlay-command', { action, payload });
-  }
+  safeSend(mainWindow, 'sc:overlay-command', { action, payload });
 });
 
 ipcMain.on('sc:overlay-move', (event, { deltaX, deltaY }) => {
@@ -717,7 +719,7 @@ ipcMain.handle('sc:toggle-overlay', (event, explicitShow) => {
     win.showInactive();
     win.setAlwaysOnTop(true, 'screen-saver');
     if (cachedOverlayState) {
-      win.webContents.send('sc:overlay-state', cachedOverlayState);
+      safeSend(win, 'sc:overlay-state', cachedOverlayState);
     }
     return true;
   } else {
