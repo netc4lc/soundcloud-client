@@ -26,6 +26,7 @@ import { themeService, CustomBackground } from '@/services/theme';
 import { queueService } from '@/services/queue';
 import { lyricsService } from '@/services/lyrics';
 import { useI18n } from '@/services/i18n';
+import { useDiscordPresence } from '@/hooks/useDiscordPresence';
 import { CheckCircle2, Info, AlertCircle } from 'lucide-react';
 
 function AppContent() {
@@ -61,6 +62,9 @@ function AppContent() {
   const [themeAccent, setThemeAccent] = useState<string>(() => themeService.getTheme()?.colors?.accent || '#ff5500');
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [currentLyricsData, setCurrentLyricsData] = useState<LyricsData | null>(null);
+  const [discordPresenceEnabled, setDiscordPresenceEnabled] = useDiscordPresence(
+    currentTrack, isPlaying && !isBuffering, currentTime, duration, speed
+  );
 
   const addToast = (
     message: string,
@@ -948,7 +952,11 @@ function AppContent() {
           />
           <Route
             path="/settings"
-            element={<SettingsView onOpenLogin={() => setIsLoginModalOpen(true)} />}
+            element={<SettingsView
+              onOpenLogin={() => setIsLoginModalOpen(true)}
+              discordPresenceEnabled={discordPresenceEnabled}
+              onDiscordPresenceChange={setDiscordPresenceEnabled}
+            />}
           />
           <Route
             path="/profile"

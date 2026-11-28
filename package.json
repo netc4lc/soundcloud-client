@@ -1,7 +1,7 @@
 {
   "name": "soundcloud-client",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.0.9",
   "author": "netc4lc <netc4lc@users.noreply.github.com>",
   "description": "Authentic, high-performance SoundCloud Desktop Client",
   "main": "electron/main.cjs",
@@ -13,6 +13,7 @@
     "start": "vite build && electron .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
+    "discord:configure": "node scripts/configure-discord.cjs",
     "dist": "vite build && electron-builder --win",
     "dist:installer": "vite build && electron-builder --win nsis",
     "dist:portable": "vite build && electron-builder --win portable",

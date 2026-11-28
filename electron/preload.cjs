@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
+  setDiscordPresence: (track) => ipcRenderer.send('sc:discord-presence', track),
   openLoginWindow: () => ipcRenderer.invoke('sc:open-login'),
   syncSession: () => ipcRenderer.invoke('sc:sync-session'),
   getClientId: (forceRefresh) => ipcRenderer.invoke('sc:get-client-id', forceRefresh),

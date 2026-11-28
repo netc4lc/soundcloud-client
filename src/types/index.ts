@@ -191,8 +191,18 @@ export interface AppUpdateStatus {
   progress?: number;
 }
 
+export interface DiscordPresenceTrack {
+  title: string;
+  artist: string;
+  artwork: string;
+  permalink?: string;
+  start?: number;
+  end?: number;
+}
+
 export interface ElectronAPI {
   platform: string;
+  setDiscordPresence: (track: DiscordPresenceTrack | null) => void;
   openLoginWindow: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   syncSession: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   getClientId: (forceRefresh?: boolean) => Promise<string>;

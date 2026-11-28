@@ -22,6 +22,7 @@ import {
   Link2,
   ExternalLink,
   Loader2,
+  Headphones,
 } from 'lucide-react';
 import { themeService, ThemeDefinition, CustomBackground } from '@/services/theme';
 import { authService } from '@/services/auth';
@@ -35,9 +36,13 @@ import { useI18n } from '@/services/i18n';
 
 interface SettingsViewProps {
   onOpenLogin: () => void;
+  discordPresenceEnabled: boolean;
+  onDiscordPresenceChange: (enabled: boolean) => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onOpenLogin, discordPresenceEnabled, onDiscordPresenceChange,
+}) => {
   const { lang, t, setLanguage } = useI18n();
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'appearance';
@@ -242,6 +247,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
     { id: 'network', label: 'Сеть и DNS', icon: <Network size={14} /> },
     { id: 'downloads', label: t('downloads'), icon: <Download size={14} /> },
     { id: 'account', label: t('profile'), icon: <User size={14} /> },
+    ...(window.electronAPI?.setDiscordPresence ? [{ id: 'discord', label: 'Discord', icon: <Headphones size={14} /> }] : []),
     ...(window.electronAPI ? [{ id: 'updates', label: t('appUpdates'), icon: <Download size={14} /> }] : []),
   ];
 
@@ -1005,6 +1011,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onOpenLogin }) => {
       )}
 
       {activeTab === 'updates' && <UpdateSettingsPanel />}
+
+      {activeTab === 'discord' && window.electronAPI?.setDiscordPresence && (
+        <section className="space-y-4 bg-sc-surface border border-sc-border p-6 rounded-sc-card shadow-lg">
+          <div>
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <Headphones size={16} className="text-sc-accent" />
+              Discord Rich Presence
+            </h2>
+            <p className="mt-1 text-xs text-sc-text-secondary">{t('discordPresenceDescription')}</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-white">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={discordPresenceEnabled}
+              onChange={(event) => onDiscordPresenceChange(event.target.checked)}
+              className="h-4 w-4 accent-sc-accent"
+            />
+            {t('discordPresenceEnabled')}
+          </label>
+        </section>
+      )}
 
       {activeTab === 'downloads' && (
         <div className="space-y-4 bg-sc-surface border border-sc-border p-6 rounded-sc-card shadow-lg">

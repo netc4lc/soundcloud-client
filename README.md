@@ -24,6 +24,21 @@ For development with hot-reload:
 npm run dev
 ```
 
+## Discord Rich Presence
+
+SoundCloud Desktop connects to the running Discord desktop app automatically during playback.
+Enable activity sharing in Discord to display your current track. Turn this off in
+**Settings → Discord**.
+
+Desktop builds include the project's Application ID. To use a different Discord application in
+your own build, copy its Application ID from the
+[Discord Developer Portal](https://discord.com/developers/applications) and run the following
+command before building.
+
+```bash
+npm run discord:configure -- YOUR_APPLICATION_ID
+```
+
 ## Building Binaries
 
 ```bash
@@ -40,8 +55,8 @@ npm run dist:mac
 Compiled binaries are placed in `release/`. On Linux, run the AppImage with:
 
 ```bash
-chmod +x release/SoundCloud-Desktop-1.0.8-x86_64.AppImage
-./release/SoundCloud-Desktop-1.0.8-x86_64.AppImage
+chmod +x release/SoundCloud-Desktop-1.0.9-x86_64.AppImage
+./release/SoundCloud-Desktop-1.0.9-x86_64.AppImage
 ```
 
 ## Releases

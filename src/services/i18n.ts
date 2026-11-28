@@ -5,6 +5,8 @@ export type Language = 'ru' | 'en';
 export const translations = {
   ru: {
     appUpdates: 'Обновления',
+    discordPresenceDescription: 'Во время воспроизведения клиент автоматически подключается к настольному Discord. Показ активности должен быть включён в Discord.',
+    discordPresenceEnabled: 'Показывать текущий трек в Discord',
     updateCurrentVersion: 'Установлена версия',
     updateReadingStatus: 'Загружаем состояние обновлений…',
     updateIdle: 'Приложение проверяет новые версии в GitHub Releases.',
@@ -294,6 +296,8 @@ export const translations = {
   },
   en: {
     appUpdates: 'Updates',
+    discordPresenceDescription: 'The player connects to the Discord desktop app automatically during playback. Activity sharing must be enabled in Discord.',
+    discordPresenceEnabled: 'Show the current track in Discord',
     updateCurrentVersion: 'Installed version',
     updateReadingStatus: 'Loading update status…',
     updateIdle: 'The app checks GitHub Releases for new versions.',

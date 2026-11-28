@@ -6,6 +6,8 @@ const http = require('http');
 const { pathToFileURL } = require('url');
 const overlayLayout = require('./overlay-layout.json');
 const { setupUpdates } = require('./updates.cjs');
+const { createDiscordPresence, buildDiscordActivity } = require('./discord-presence.cjs');
+const { applicationId: discordApplicationId } = require('./discord-config.json');
 const { getWindowSize, getCardBounds, isInsideCard, fitInWorkArea, readCardSize } = require('./overlay-geometry.cjs');
 const {
   BuiltinBypassProxy,
@@ -40,6 +42,7 @@ try {
 } catch {}
 
 let mainWindow = null;
+const discordPresence = createDiscordPresence(discordApplicationId);
 let overlayWindow = null;
 let cachedOverlayState = null;
 const isWindows = process.platform === 'win32';
@@ -590,6 +593,7 @@ function createWindow() {
   setTimeout(showWindowSafely, 1500);
 
   mainWindow.on('closed', () => {
+    discordPresence.stop();
     mainWindow = null;
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
   });
@@ -606,6 +610,10 @@ function createWindow() {
   });
 
   const distPath = path.join(__dirname, '../dist/index.html');
+  mainWindow.webContents.on('render-process-gone', () => discordPresence.stop());
+  mainWindow.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) discordPresence.stop();
+  });
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     console.warn('[Main] Failed to load URL:', validatedURL, errorCode, errorDescription);
@@ -629,6 +637,11 @@ function createWindow() {
     return { action: 'deny' };
   });
 }
+
+ipcMain.on('sc:discord-presence', (event, track) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+  discordPresence.update(buildDiscordActivity(track));
+});
 
 ipcMain.on('sc:overlay-sync-state', (event, state) => {
   cachedOverlayState = state;
