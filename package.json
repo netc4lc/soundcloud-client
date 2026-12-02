@@ -22,7 +22,8 @@
     "dist:linux": "vite build && electron-builder --linux",
     "test:network": "node --test tests/network.test.cjs tests/platform.test.cjs",
     "dist:win": "vite build && electron-builder --win",
-    "test:desktop": "node scripts/smoke-desktop.cjs"
+    "test:desktop": "node scripts/smoke-desktop.cjs",
+    "dist:mac:adhoc": "vite build && electron-builder --mac -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },
   "build": {
     "appId": "com.soundcloud.desktop",
@@ -99,7 +100,8 @@
         }
       ],
       "category": "public.app-category.music",
-      "icon": "resources/icon.png"
+      "icon": "resources/icon.png",
+      "minimumSystemVersion": "13.0"
     },
     "linux": {
       "target": [
@@ -122,6 +124,22 @@
       "icon": "resources/icon.png",
       "syncDesktopName": true,
       "executableName": "soundcloud-client"
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libasound2t64 | libasound2",
+        "libgbm1",
+        "libxkbcommon0"
+      ]
     }
   },
   "dependencies": {

@@ -77,7 +77,8 @@ Use the release page for Windows Portable, unsigned macOS builds, and Debian pac
 For signed CI builds, configure the GitHub Actions secrets `MAC_CSC_LINK`,
 `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
 Windows signing uses `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Builds without a signing
-identity may show SmartScreen or Gatekeeper prompts.
+identity may show SmartScreen or Gatekeeper prompts. Use `npm run dist:mac:adhoc`
+for a macOS test package without a Developer ID certificate.
 
 ## Release Verification
 
