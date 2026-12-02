@@ -83,9 +83,12 @@ async function smoke() {
   const protocolErrors = [];
   try {
     const executable = process.env.SC_TEST_EXECUTABLE || await executableFor(local, release, portable);
+    const downloads = path.join(local, 'downloads');
     await fs.mkdir(profile);
+    await fs.mkdir(downloads);
     const settings = { mode: 'direct', dohEnabled: false };
     await fs.writeFile(path.join(profile, 'network-settings.json'), JSON.stringify(settings));
+    await fs.writeFile(path.join(profile, 'download-folder.json'), JSON.stringify({ folder: downloads }));
     child = spawn(executable, [
       `--user-data-dir=${profile}`,
       '--remote-debugging-port=0',
@@ -137,7 +140,7 @@ async function smoke() {
     assert.equal(actual.invalidProxy, false);
     assert.equal(actual.session, null);
     assert.equal(actual.appVersion, version);
-    assert(path.isAbsolute(actual.downloads));
+    assert.equal(actual.downloads, downloads);
     assert(actual.windowOpened);
     await eventually(async () => (await targets()).some(({ url }) => url.endsWith('#/overlay')), 'overlay window');
     assert.equal(await evaluate('electronAPI.toggleOverlay(false)'), false);

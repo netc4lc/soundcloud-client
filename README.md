@@ -47,6 +47,9 @@ npm run discord:configure -- YOUR_APPLICATION_ID
 | macOS | Intel and Apple Silicon | Universal DMG and ZIP |
 | Linux | x86-64 and ARM64 | AppImage and Debian package for each architecture |
 
+The current Electron runtime requires macOS 13 (Ventura) or later and is available only
+for 64-bit x64 and ARM64. [Electron platform requirements](https://www.electronjs.org/blog/electron-44-0)
+
 Use the commands on the corresponding operating system to build release packages. The
 macOS universal binary and packaging tools require macOS. Output goes to `release/`.
 

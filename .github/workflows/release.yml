@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
   build:
     name: Package ${{ matrix.platform }}
@@ -25,7 +29,7 @@ jobs:
               release/*.exe
               release/*.exe.blockmap
               release/latest.yml
-          - os: macos-15
+          - os: macos-latest
             platform: darwin
             cmd: npm run dist:mac
             files: |
@@ -75,6 +79,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           for package in release/*.deb; do dpkg-deb -f "$package" Package Version Architecture; done
+      - name: Run installed or extracted application
+        run: npm run test:desktop
+      - name: Run Windows Portable
+        if: runner.os == 'Windows'
+        run: npm run test:desktop -- release --portable
       - name: Store release packages
         uses: actions/upload-artifact@v4
         with:
@@ -90,16 +99,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            platform: win32
           - os: windows-11-arm
             platform: win32
-          - os: macos-15
-            platform: darwin
           - os: macos-15-intel
             platform: darwin
-          - os: ubuntu-24.04
-            platform: linux
           - os: ubuntu-24.04-arm
             platform: linux
     runs-on: ${{ matrix.os }}
