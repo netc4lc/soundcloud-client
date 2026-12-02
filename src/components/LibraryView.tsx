@@ -38,6 +38,7 @@ export default function LibraryView({
   const [trending, setTrending] = useState<Track[]>([]);
   const [selectedPlaylistView, setSelectedPlaylistView] = useState<Playlist | null>(null);
   const [loading, setLoading] = useState(false);
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
 
   const reloadData = (silent = false) => {
@@ -60,12 +61,19 @@ export default function LibraryView({
     });
   };
 
-  const handleCreatePlaylist = (e: React.FormEvent) => {
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlaylistTitle.trim()) return;
-    const created = soundcloudApi.createCustomPlaylist(newPlaylistTitle);
-    setPlaylists((prev) => [created, ...prev]);
-    setNewPlaylistTitle('');
+    if (!newPlaylistTitle.trim() || creatingPlaylist) return;
+    setCreatingPlaylist(true);
+    try {
+      const created = await soundcloudApi.createCustomPlaylist(newPlaylistTitle);
+      setPlaylists((prev) => [created, ...prev]);
+      setNewPlaylistTitle('');
+    } catch {
+      // The network error is surfaced by the API error listener.
+    } finally {
+      setCreatingPlaylist(false);
+    }
   };
 
   useEffect(() => {

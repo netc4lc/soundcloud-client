@@ -166,13 +166,10 @@ export default function PlaylistsView({
 
   const handleOpenPlaylist = async (p: Playlist) => {
     if (p.tracks.length === 0) {
-      const detailed = await soundcloudApi.getPlaylistDetails(p.id);
-      if (detailed) {
-        onSelectPlaylist(detailed);
-        return;
-      }
+      onSelectPlaylist(await soundcloudApi.getPlaylistDetails(p.id) ?? p);
+    } else {
+      onSelectPlaylist(p);
     }
-    onSelectPlaylist(p);
   };
 
   const handlePlayFirst = async (e: React.MouseEvent, p: Playlist) => {

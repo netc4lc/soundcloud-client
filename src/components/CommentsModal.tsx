@@ -24,6 +24,7 @@ export default function CommentsModal({
   const [comments, setComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [justPosted, setJustPosted] = useState(false);
 
@@ -40,9 +41,16 @@ export default function CommentsModal({
     let isMounted = true;
     if (isOpen && track) {
       setLoading(true);
+      setComments([]);
+      setError('');
       soundcloudApi.getTrackComments(track.id).then((data) => {
         if (isMounted) {
           setComments(data);
+          setLoading(false);
+        }
+      }).catch(() => {
+        if (isMounted) {
+          setError('Не удалось загрузить комментарии');
           setLoading(false);
         }
       });
@@ -60,15 +68,20 @@ export default function CommentsModal({
 
     setSubmitting(true);
     const timestampMs = Math.round(currentTime * 1000);
-    const created = await soundcloudApi.postTrackComment(track.id, newComment, timestampMs);
-
-    if (created) {
-      setComments([created, ...comments]);
-      setNewComment('');
-      setJustPosted(true);
-      setTimeout(() => setJustPosted(false), 2500);
+    setError('');
+    try {
+      const created = await soundcloudApi.postTrackComment(track.id, newComment, timestampMs);
+      if (created) {
+        setComments((prev) => [created, ...prev.filter((comment) => comment.id !== created.id)]);
+        setNewComment('');
+        setJustPosted(true);
+        setTimeout(() => setJustPosted(false), 2500);
+      }
+    } catch {
+      setError('Не удалось отправить комментарий');
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   };
 
   return (
@@ -95,6 +108,7 @@ export default function CommentsModal({
             onClick={onClose}
             className="rounded-full p-1.5 text-sc-text-secondary hover:bg-sc-hover hover:text-white transition-colors"
           >
+        {error && <p role="alert" className="px-5 pt-3 text-sm text-red-400">{error}</p>}
             <X size={18} />
           </button>
         </div>

@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - 'codex/platform-*'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,93 +13,121 @@ permissions:
 
 jobs:
   build:
+    name: Package ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            cmd: npm run dist
-            updateManifest: latest.yml
-            updateExtension: .exe
+          - os: windows-2025
+            platform: win32
+            cmd: npm run dist:win
             files: |
               release/*.exe
               release/*.exe.blockmap
               release/latest.yml
-          - os: macos-latest
+          - os: macos-15
+            platform: darwin
             cmd: npm run dist:mac
             files: |
               release/*.dmg
               release/*.zip
-          - os: ubuntu-latest
+              release/*.blockmap
+              release/latest-mac.yml
+          - os: ubuntu-24.04
+            platform: linux
             cmd: npm run dist:linux
-            updateManifest: latest-linux.yml
-            updateExtension: .AppImage
             files: |
               release/*.AppImage
               release/*.deb
-              release/latest-linux.yml
+              release/latest-linux*.yml
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
-
       - name: Install dependencies
         run: npm ci
-
-      - name: Build application
-        run: ${{ matrix.cmd }} -- --publish never
-
-      - name: Verify update metadata
-        if: matrix.updateManifest != ''
-        shell: bash
-        env:
-          UPDATE_MANIFEST: ${{ matrix.updateManifest }}
-          UPDATE_EXTENSION: ${{ matrix.updateExtension }}
+      - name: Check TypeScript and regressions
         run: |
-          node <<'JS'
-          const assert = require('node:assert/strict');
-          const { createHash } = require('node:crypto');
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const { createRequire } = require('node:module');
-          const { load } = createRequire(require.resolve('electron-updater/package.json'))('js-yaml');
-          const { version } = require('./package.json');
-          const manifest = load(fs.readFileSync(path.join('release', process.env.UPDATE_MANIFEST), 'utf8'));
-
-          assert.equal(manifest.version, version);
-          if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, `v${version}`);
-          assert(manifest.files.some(({ url }) => url.endsWith(process.env.UPDATE_EXTENSION)));
-          for (const { url, size, sha512 } of manifest.files) {
-            assert.equal(url, path.basename(url));
-            const data = fs.readFileSync(path.join('release', url));
-            assert.equal(data.length, size, url);
-            assert.equal(createHash('sha512').update(data).digest('base64'), sha512, url);
-          }
-          JS
-
-      - name: Store release assets
+          npm run typecheck
+          npm run test:network
+      - name: Build application
+        env:
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+        run: ${{ matrix.cmd }} -- --publish never
+      - name: Verify packages and update metadata
+        run: node scripts/verify-release.cjs ${{ matrix.platform }}
+      - name: Verify the disk image
+        if: runner.os == 'macOS'
+        run: hdiutil verify release/*.dmg
+      - name: Verify Debian package metadata
+        if: runner.os == 'Linux'
+        run: |
+          for package in release/*.deb; do dpkg-deb -f "$package" Package Version Architecture; done
+      - name: Store release packages
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.os }}
+          name: release-${{ matrix.platform }}
           path: ${{ matrix.files }}
           if-no-files-found: error
           compression-level: 0
 
+  smoke:
+    name: Start packaged app on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: win32
+          - os: windows-11-arm
+            platform: win32
+          - os: macos-15
+            platform: darwin
+          - os: macos-15-intel
+            platform: darwin
+          - os: ubuntu-24.04
+            platform: linux
+          - os: ubuntu-24.04-arm
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release
+      - name: Restore Linux executable permissions
+        if: runner.os == 'Linux'
+        run: chmod +x release/*.AppImage
+      - name: Run installed or extracted application
+        run: npm run test:desktop
+      - name: Run Windows Portable
+        if: runner.os == 'Windows'
+        run: npm run test:desktop -- release --portable
+
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
+    needs: smoke
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-
     steps:
       - name: Collect packages
         uses: actions/download-artifact@v4
@@ -105,15 +135,15 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: release
-
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          test -s release/latest.yml
-          test -s release/latest-linux.yml
+          for manifest in latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
+            test -s "release/$manifest"
+          done
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
             if [ "$draft" = true ]; then
               gh release upload "$RELEASE_TAG" release/* --clobber

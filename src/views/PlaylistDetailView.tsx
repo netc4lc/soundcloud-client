@@ -43,30 +43,27 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   );
 
   useEffect(() => {
-    if (playlist) {
-      setLiked(soundcloudApi.isPlaylistLiked(playlist.id));
-    }
-    if (playlist && playlist.tracks.length > 0) {
+    let active = true;
+    const initial = (location.state as { playlist?: Playlist })?.playlist;
+    const preview = initial && String(initial.id) === id ? initial : null;
+    setPlaylist(preview);
+    setLiked(id ? soundcloudApi.isPlaylistLiked(id) : false);
+    if (!id) {
       setLoading(false);
       return;
     }
 
-    const numericId = Number(id);
-    const lookupId = !isNaN(numericId) && numericId > 0 ? numericId : id;
-    if (!lookupId) return;
-
-    setLoading(true);
-    soundcloudApi
-      .getPlaylistDetails(lookupId)
-      .then((detailed) => {
-        if (detailed) {
-          setPlaylist(detailed);
-          setLiked(soundcloudApi.isPlaylistLiked(detailed.id));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [id]);
+    setLoading(!preview);
+    soundcloudApi.getPlaylistDetails(id).then((detailed) => {
+      if (active && detailed) {
+        setPlaylist(detailed);
+        setLiked(soundcloudApi.isPlaylistLiked(detailed.id));
+      }
+    }).catch(() => {}).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [id, location.state]);
 
   if (loading) {
     return (
@@ -168,7 +165,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               </button>
             )}
             <button
-              onClick={() => setLiked(soundcloudApi.toggleLikePlaylist(playlist.id))}
+              onClick={() => { void soundcloudApi.toggleLikePlaylist(playlist.id).then(setLiked).catch(() => {}); }}
               className={`inline-flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface px-4 py-2.5 text-sm font-medium hover:bg-sc-hover transition-colors active:scale-95 ${
                 liked ? 'text-sc-accent border-sc-accent/40' : 'text-white'
               }`}

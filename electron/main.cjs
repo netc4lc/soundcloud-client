@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, session, net, protocol, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, session, net, protocol, screen, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const https = require('https');
-const http = require('http');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
+const { randomUUID } = require('node:crypto');
 const overlayLayout = require('./overlay-layout.json');
+const { usesWayland, mainWindowBounds } = require('./window-platform.cjs');
+const { writeDownload } = require('./media-download.cjs');
+const { fetchWithManualRedirect } = require('./redirect-fetch.cjs');
 const { setupUpdates } = require('./updates.cjs');
 const { createDiscordPresence, buildDiscordActivity } = require('./discord-presence.cjs');
 const { applicationId: discordApplicationId } = require('./discord-config.json');
@@ -31,8 +33,6 @@ try {
       privileges: {
         standard: true,
         secure: true,
-        bypassCSP: true,
-        allowServiceWorkers: true,
         supportFetchAPI: true,
         corsEnabled: true,
         stream: true,
@@ -46,6 +46,9 @@ const discordPresence = createDiscordPresence(discordApplicationId);
 let overlayWindow = null;
 let cachedOverlayState = null;
 const isWindows = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+const isWayland = usesWayland();
+if (isWindows) app.setAppUserModelId('com.soundcloud.desktop');
 const overlayPadding = isWindows ? overlayLayout.windowsPadding : overlayLayout.defaultPadding;
 let overlayCard = { width: overlayLayout.defaultWidth, height: overlayLayout.compactHeight, radius: 25 };
 let overlayPointerCaptured = false;
@@ -60,7 +63,53 @@ function safeSend(win, channel, ...args) {
   } catch {}
 }
 let currentProxyRule = null;
-let cachedClientId = 'QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k';
+const fallbackClientId = 'QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k';
+let cachedClientId = '';
+let clientIdFetchedAt = 0;
+let clientIdTask;
+let lastClientIdAttempt = 0;
+const appEntryPath = path.resolve(__dirname, '../dist/index.html');
+const activeApiRequests = new Map();
+
+function isSoundCloudApi(url) {
+  return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+    /^api(?:-[a-z0-9]+)?\.soundcloud\.com$/.test(url.hostname);
+}
+
+function isAllowedAppUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'file:') return fileURLToPath(url) === appEntryPath;
+    if (app.isPackaged) return false;
+    const devUrl = new URL(process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173');
+    return url.origin === devUrl.origin && url.pathname === devUrl.pathname;
+  } catch {
+    return false;
+  }
+}
+
+function isAppFrame(event, allowOverlay = false) {
+  const sender = event.sender;
+  return Boolean(sender && (sender === mainWindow?.webContents || (allowOverlay && sender === overlayWindow?.webContents)) &&
+    event.senderFrame === sender.mainFrame && isAllowedAppUrl(event.senderFrame?.url));
+}
+
+function handleApp(channel, handler, allowOverlay = false) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isAppFrame(event, allowOverlay)) throw new Error('Untrusted app frame');
+    return handler(event, ...args);
+  });
+}
+
+function protectAppWindow(win) {
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedAppUrl(url)) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+}
 const builtinBypass = new BuiltinBypassProxy();
 let activeNetworkStatus = {
   mode: 'auto',
@@ -80,7 +129,7 @@ if (!gotTheLock) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
-    } else {
+    } else if (app.isReady()) {
       createWindow();
     }
   });
@@ -119,12 +168,33 @@ function saveProxySettings(proxy) {
   } catch {}
 }
 
+function downloadFolderSetting() {
+  return path.join(app.getPath('userData'), 'download-folder.json');
+}
+
+function preferredDownloadFolder() {
+  try {
+    const { folder } = JSON.parse(fs.readFileSync(downloadFolderSetting(), 'utf8'));
+    if (typeof folder === 'string' && path.isAbsolute(folder)) return folder;
+  } catch {}
+  return null;
+}
+
 function getDownloadsPath() {
-  const dir = path.join(app.getPath('downloads'), 'SoundCloud');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  const folder = path.join(app.getPath('downloads'), 'SoundCloud');
+  fs.mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
+function saveDownloadFolder(folder) {
+  const file = downloadFolderSetting();
+  const temporary = file + '.tmp';
+  try {
+    fs.writeFileSync(temporary, JSON.stringify({ folder }), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
   }
-  return dir;
 }
 
 function getAuthSessionPath() {
@@ -136,23 +206,43 @@ function loadSavedAuthSession() {
     const file = getAuthSessionPath();
     if (fs.existsSync(file)) {
       const data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-      if (data && typeof data === 'object') return data;
+      if (data?.encrypted && canPersistCredentials()) {
+        return { ...data.session, oauthToken: safeStorage.decryptString(Buffer.from(data.encrypted, 'base64')) };
+      }
+      if (typeof data?.oauthToken === 'string' && data.oauthToken) {
+        saveAuthSessionFile(data);
+        return data;
+      }
     }
   } catch {}
   return null;
 }
 
-function saveAuthSessionFile(sessionData) {
+function canPersistCredentials() {
+  return safeStorage.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+}
+
+function saveAuthSessionFile(data) {
+  if (typeof data?.oauthToken !== 'string' || !data.oauthToken || !canPersistCredentials()) {
+    clearAuthSessionFile();
+    return false;
+  }
+  const { oauthToken, clientId, user } = data;
+  const filename = getAuthSessionPath();
+  const temporary = filename + '.tmp';
   try {
-    fs.writeFileSync(getAuthSessionPath(), JSON.stringify(sessionData || {}), 'utf-8');
-  } catch {}
+    const encrypted = safeStorage.encryptString(oauthToken).toString('base64');
+    fs.writeFileSync(temporary, JSON.stringify({ encrypted, session: { clientId, user } }), { mode: 0o600 });
+    fs.renameSync(temporary, filename);
+    return true;
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 }
 
 function clearAuthSessionFile() {
-  try {
-    const file = getAuthSessionPath();
-    if (fs.existsSync(file)) fs.unlinkSync(file);
-  } catch {}
+  fs.rmSync(getAuthSessionPath(), { force: true });
 }
 
 function getNetworkSettingsPath() {
@@ -186,9 +276,14 @@ function loadNetworkSettings() {
 }
 
 function saveNetworkSettings(settings) {
+  const file = getNetworkSettingsPath();
+  const temporary = file + '.tmp';
   try {
-    fs.writeFileSync(getNetworkSettingsPath(), JSON.stringify(settings || {}), 'utf-8');
-  } catch {}
+    fs.writeFileSync(temporary, JSON.stringify(settings), { mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 }
 
 function getSessionProxyConfigForCurrentState() {
@@ -201,6 +296,7 @@ function getSessionProxyConfigForCurrentState() {
       proxyBypassRules: '127.0.0.1,localhost,<local>',
     };
   }
+  if (['manual', 'builtin'].includes(activeNetworkStatus.mode)) return unavailableProxy;
   return { mode: 'system' };
 }
 
@@ -209,19 +305,29 @@ function notifyNetworkStatusChanged() {
 }
 
 let networkRouteTask = Promise.resolve();
+let pendingRoute;
+const proxyProbeCache = new Map();
+const unavailableProxy = { mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1' };
 let appliedProxyConfig = '';
 let appliedResolverMode = null;
 
 function applyNetworkRoute() {
-  const task = networkRouteTask.then(updateNetworkRoute);
-  networkRouteTask = task.catch(() => {});
+  const settings = loadNetworkSettings();
+  const signature = JSON.stringify(settings);
+  if (pendingRoute?.signature === signature) return pendingRoute.task;
+  const task = networkRouteTask.then(() => updateNetworkRoute(settings));
+  pendingRoute = { signature, task };
+  networkRouteTask = task.catch(() => {}).finally(() => {
+    if (pendingRoute?.task === task) pendingRoute = undefined;
+  });
   return task;
 }
 
-async function updateNetworkRoute() {
-  const settings = loadNetworkSettings();
+async function updateNetworkRoute(settings) {
   const sysVpn = detectSystemVpnInterfaces();
-  builtinBypass.dohEnabled = settings.dohEnabled !== false;
+  const useDoh = settings.dohEnabled !== false;
+  if (builtinBypass.dohEnabled !== useDoh) builtinBypass.dnsCache.clear();
+  builtinBypass.dohEnabled = useDoh;
   const mode = settings.mode || 'auto';
   let nextProxyRule = null;
   let routeLabel = 'Direct / System';
@@ -230,58 +336,55 @@ async function updateNetworkRoute() {
   const vpnInterfaces = sysVpn.interfaces;
 
   if (mode === 'builtin') {
-
-    const started = await builtinBypass.start(settings.builtinProxyPort || 8899);
+    const wantedPort = settings.builtinProxyPort || 8899;
+    if (builtinBypass.running && builtinBypass.requestedPort !== wantedPort) await builtinBypass.stop();
+    const started = await builtinBypass.start(wantedPort);
+    if (started.success) builtinBypass.requestedPort = wantedPort;
     if (started.success && started.proxy) {
       nextProxyRule = started.proxy;
       builtinActive = true;
       routeLabel = `Built-in Bypass (${started.port})`;
     } else {
-      routeLabel = 'System route (built-in proxy unavailable)';
+      routeLabel = 'Built-in proxy unavailable';
     }
   } else {
     if (mode === 'manual') {
-      const rule = (settings.manualProxy || loadSavedProxy() || '').trim();
-      if (rule) {
-        const parsed = parseProxyHostPort(rule);
-        const isLocal = parsed && (parsed.host === '127.0.0.1' || parsed.host === 'localhost');
-        const ok = !isLocal || (await checkTcpPort(parsed.port, parsed.host, 600));
-        if (ok) {
-          nextProxyRule = rule;
-          vpnActive = true;
-          routeLabel = `Proxy (${rule})`;
-        } else {
-          routeLabel = `Proxy offline (${rule})`;
-        }
+      const parsed = parseProxyHostPort(settings.manualProxy || loadSavedProxy());
+      if (parsed) {
+        const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(parsed.host);
+        const online = !isLocal || await checkTcpPort(parsed.port, parsed.host, 600);
+        nextProxyRule = parsed.rule;
+        vpnActive = online;
+        routeLabel = online ? `Proxy (${parsed.rule})` : `Proxy offline (${parsed.rule})`;
+      } else {
+        routeLabel = 'Manual proxy unavailable';
       }
+
     } else if (mode === 'direct') {
       nextProxyRule = null;
       routeLabel = 'Direct Connection';
     } else {
 
       const detected = await detectLocalProxy();
-
-      const savedRule = loadSavedProxy();
-      let usableSaved = null;
-      if (savedRule && !savedRule.includes(`:${builtinBypass.port}`)) {
-        const parsed = parseProxyHostPort(savedRule);
-        if (parsed && (parsed.host === '127.0.0.1' || parsed.host === 'localhost')) {
-          if (await checkTcpPort(parsed.port, parsed.host, 400)) {
-            usableSaved = savedRule;
-          }
+      const saved = parseProxyHostPort(loadSavedProxy())?.rule;
+      const candidates = [...new Set([saved, ...(detected.candidates || []).map((candidate) => candidate.proxy)].filter(Boolean))]
+        .filter((rule) => rule !== builtinBypass.getStatus().proxy);
+      for (const rule of candidates.slice(0, 4)) {
+        let probe = proxyProbeCache.get(rule);
+        if (!probe || probe.expires < Date.now()) {
+          probe = { result: await probeProxyRule(rule, 2500), expires: Date.now() + 45_000 };
+          if (proxyProbeCache.size >= 32) proxyProbeCache.delete(proxyProbeCache.keys().next().value);
+          proxyProbeCache.set(rule, probe);
+        }
+        if (probe.result.success) {
+          nextProxyRule = rule;
+          break;
         }
       }
-
-      if (usableSaved) {
-        const matched = (detected.candidates || []).find((c) => c.proxy === usableSaved);
-        nextProxyRule = usableSaved;
+      if (nextProxyRule) {
         vpnActive = true;
-        routeLabel = matched ? matched.name : `VPN Proxy (${usableSaved})`;
-      } else if (detected.success && detected.proxy) {
-        nextProxyRule = detected.proxy;
-        vpnActive = true;
-        routeLabel = detected.name || 'Local VPN Proxy';
-        saveProxySettings(nextProxyRule);
+        routeLabel = detected.candidates?.find((candidate) => candidate.proxy === nextProxyRule)?.name || `VPN Proxy (${nextProxyRule})`;
+        if (nextProxyRule !== saved) saveProxySettings(nextProxyRule);
       } else if (sysVpn.hasTunnelVpn) {
         nextProxyRule = null;
         vpnActive = true;
@@ -299,9 +402,11 @@ async function updateNetworkRoute() {
       ? { mode: 'direct' }
       : nextProxyRule
       ? { proxyRules: nextProxyRule, proxyBypassRules: '127.0.0.1,localhost,<local>' }
-      : { mode: 'system' };
+      : ['manual', 'builtin'].includes(mode)
+        ? unavailableProxy
+        : { mode: 'system' };
   const proxySignature = JSON.stringify(proxyCfg);
-  const resolverMode = settings.dohEnabled && !vpnActive && !sysVpn.hasTunnelVpn ? 'automatic' : 'off';
+  const resolverMode = settings.dohEnabled && !nextProxyRule && !sysVpn.hasTunnelVpn ? 'automatic' : 'off';
 
   if (appliedResolverMode !== resolverMode && typeof app.configureHostResolver === 'function') {
     app.configureHostResolver({
@@ -345,78 +450,62 @@ async function updateNetworkRoute() {
 }
 
 async function fetchSoundCloudClientId(force = false) {
-  if (cachedClientId && !force) {
+  const now = Date.now();
+  if (clientIdTask) return clientIdTask;
+  if (!force && cachedClientId) {
+    if (now - clientIdFetchedAt > 60 * 60_000 && now - lastClientIdAttempt >= 30_000) {
+      void fetchSoundCloudClientId(true);
+    }
     return cachedClientId;
   }
-  try {
-    const homeHtml = await fetchText('https://soundcloud.com');
-    const scriptMatches = homeHtml.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[a-zA-Z0-9\-_.]+\.js/g) || [];
+  if (now - lastClientIdAttempt < 30_000) return cachedClientId || fallbackClientId;
 
-    const orderedScripts = [...scriptMatches].reverse().slice(0, 20);
-    for (const sUrl of orderedScripts) {
-      try {
-        const jsText = await fetchText(sUrl);
-        const match = jsText.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{32})["']/);
-        if (match && match[1]) {
-          cachedClientId = match[1];
-          try {
-            fs.writeFileSync(
-              path.join(app.getPath('userData'), 'client-id.json'),
-              JSON.stringify({ clientId: cachedClientId, ts: Date.now() }),
-              'utf-8'
-            );
-          } catch {}
-          return cachedClientId;
-        }
-      } catch {}
-    }
-  } catch {}
-  return cachedClientId || 'QhVEWrrJKvW4uSU5u5EoI0FTXYUGzy5k';
-}
-
-async function fetchBuffer(url) {
-  const hostname = new URL(url).hostname;
-  const headers = /(^|\.)(soundcloud\.com|sndcdn\.com)$/i.test(hostname)
-    ? DEFAULT_HEADERS
-    : { 'User-Agent': DEFAULT_HEADERS['User-Agent'], Accept: DEFAULT_HEADERS.Accept };
-  if (net && typeof net.fetch === 'function') {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18000);
+  lastClientIdAttempt = now;
+  clientIdTask = (async () => {
+    const signal = AbortSignal.timeout(10000);
     try {
-      const res = await net.fetch(url, { headers, signal: controller.signal });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const html = await fetchText('https://soundcloud.com', signal);
+      const scripts = [...new Set(html.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[a-zA-Z0-9._-]+\.js/g) || [])].reverse().slice(0, 20);
+      for (let offset = 0; offset < scripts.length && !signal.aborted; offset += 4) {
+        const batch = await Promise.allSettled(scripts.slice(offset, offset + 4).map(async (url) => {
+          const js = await fetchText(url, signal);
+          return js.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{32})["']/)?.[1];
+        }));
+        const found = batch.find((result) => result.status === 'fulfilled' && result.value)?.value;
+        if (!found) continue;
+        cachedClientId = found;
+        clientIdFetchedAt = Date.now();
+        try {
+          fs.writeFileSync(path.join(app.getPath('userData'), 'client-id.json'),
+            JSON.stringify({ clientId: cachedClientId, ts: clientIdFetchedAt }));
+        } catch {}
+        break;
       }
-      const ab = await res.arrayBuffer();
-      return Buffer.from(ab);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  return new Promise((resolve, reject) => {
-    const client = url.startsWith('https') ? https : http;
-    const req = client.get(url, { headers }, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return fetchBuffer(res.headers.location).then(resolve).catch(reject);
-      }
-      if (res.statusCode && res.statusCode >= 400) {
-        return reject(new Error(`HTTP ${res.statusCode}: ${res.statusMessage}`));
-      }
-      const chunks = [];
-      res.on('data', (d) => chunks.push(d));
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', reject);
-    });
-    req.setTimeout(18000, () => {
-      req.destroy(new Error('Network request timed out'));
-    });
-    req.on('error', reject);
-  });
+    } catch {}
+    return cachedClientId || fallbackClientId;
+  })().finally(() => { clientIdTask = undefined; });
+  return clientIdTask;
 }
 
-async function fetchText(url) {
-  const buf = await fetchBuffer(url);
-  return buf.toString('utf-8');
+async function fetchText(start, signal) {
+  let url = new URL(start);
+  for (let hops = 0; hops < 4; hops++) {
+    if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+        !/(^|\.)(soundcloud\.com|sndcdn\.com)$/.test(url.hostname)) {
+      throw new Error('Unsupported SoundCloud asset URL');
+    }
+    const res = await fetchWithManualRedirect(url.href, { headers: DEFAULT_HEADERS, signal });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      url = new URL(res.headers.get('Location'), url);
+      continue;
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return (await readLimitedBody(res, 8 * 1024 * 1024)).toString('utf8');
+  }
+  throw new Error('Too many SoundCloud asset redirects');
 }
 
 let networkProbeTask = Promise.resolve();
@@ -427,10 +516,11 @@ function testProxyRule(rule) {
   return task;
 }
 
-async function probeProxyRule(rule) {
+async function probeProxyRule(rule, timeoutMs = 7000) {
   const start = Date.now();
   const parsed = parseProxyHostPort(rule);
-  if (parsed && (parsed.host === '127.0.0.1' || parsed.host === 'localhost')) {
+  if (rule && !parsed) return { success: false, error: 'Invalid proxy address' };
+  if (parsed && ['127.0.0.1', 'localhost', '::1'].includes(parsed.host)) {
     const isPortOpen = await checkTcpPort(parsed.port, parsed.host, 2000);
     if (!isPortOpen) {
       return {
@@ -441,19 +531,23 @@ async function probeProxyRule(rule) {
   }
 
   try {
-    const config = rule
-      ? { proxyRules: rule.trim(), proxyBypassRules: '127.0.0.1,localhost,<local>' }
+    const config = parsed
+      ? { proxyRules: parsed.rule, proxyBypassRules: '127.0.0.1,localhost,<local>' }
       : getSessionProxyConfigForCurrentState();
-    const probeSession = session.fromPartition('network-probe', { cache: false });
+    const probeSession = session.fromPartition(timeoutMs === 7000 ? 'network-probe' : 'network-auto-probe', { cache: false });
     await probeSession.setProxy(config);
     await probeSession.closeAllConnections();
 
-    const res = await probeSession.fetch('https://soundcloud.com/', {
+    const res = await probeSession.fetch('https://api-v2.soundcloud.com/', {
       headers: DEFAULT_HEADERS,
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
+      credentials: 'omit',
     });
     await res.body?.cancel();
-    if (res.ok) return { success: true, latency: Date.now() - start, status: res.status };
+    if (res.ok || [400, 401, 403, 404, 429].includes(res.status)) {
+      return { success: true, latency: Date.now() - start, status: res.status };
+    }
     return { success: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (err) {
     return { success: false, error: err.message };
@@ -512,21 +606,23 @@ function createOverlayWindow() {
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: isWayland ? ['--sc-overlay-native-drag'] : [],
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      sandbox: true,
     },
   });
 
+  protectAppWindow(overlayWindow);
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (isMac) overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 
   const distPath = path.join(__dirname, '../dist/index.html');
-  if (process.env.VITE_DEV_SERVER_URL) {
+  if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
     overlayWindow.loadURL(`${process.env.VITE_DEV_SERVER_URL}#/overlay`);
   } else if (fs.existsSync(distPath)) {
     overlayWindow.loadFile(distPath, { hash: '/overlay' });
-  } else {
+  } else if (!app.isPackaged) {
     overlayWindow.loadURL('http://localhost:5173/#/overlay').catch(() => {
       overlayWindow.loadFile(distPath, { hash: '/overlay' });
     });
@@ -555,32 +651,36 @@ function createOverlayWindow() {
   return overlayWindow;
 }
 
+function showOverlay(win) {
+  if (isWayland) win.show();
+  else win.showInactive();
+  if (cachedOverlayState) safeSend(win, 'sc:overlay-state', cachedOverlayState);
+}
+
 function createWindow() {
-  const { width: availableWidth, height: availableHeight } = screen.getPrimaryDisplay().workAreaSize;
-  const width = isWindows ? Math.min(1300, availableWidth) : 1300;
-  const height = isWindows ? Math.min(870, availableHeight) : 870;
+  const { workAreaSize } = screen.getPrimaryDisplay();
   mainWindow = new BrowserWindow({
     title: 'SoundCloud Desktop',
-    width,
-    height,
-    minWidth: Math.min(1024, width),
-    minHeight: Math.min(700, height),
-    ...(process.platform === 'darwin'
+    ...mainWindowBounds(workAreaSize),
+    autoHideMenuBar: true,
+    ...(isMac
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 18 } }
-      : process.platform === 'win32'
+      : isWindows
       ? { titleBarStyle: 'hidden', roundedCorners: true }
       : { frame: false }),
     show: false,
-    center: true,
+    center: !isWayland,
     backgroundColor: '#121212',
-    icon: path.join(__dirname, '../resources/icon.png'),
+    icon: path.join(__dirname, '../resources', isWindows ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      sandbox: true,
     },
   });
+
+  protectAppWindow(mainWindow);
 
   const showWindowSafely = () => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
@@ -601,11 +701,7 @@ function createWindow() {
   mainWindow.on('minimize', () => {
     try {
       const win = createOverlayWindow();
-      win.showInactive();
-      win.setAlwaysOnTop(true, 'screen-saver');
-      if (cachedOverlayState) {
-        safeSend(win, 'sc:overlay-state', cachedOverlayState);
-      }
+      showOverlay(win);
     } catch {}
   });
 
@@ -615,40 +711,39 @@ function createWindow() {
     if (details.isMainFrame && !details.isSameDocument) discordPresence.stop();
   });
 
-  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
-    console.warn('[Main] Failed to load URL:', validatedURL, errorCode, errorDescription);
-    if (fs.existsSync(distPath) && validatedURL !== distPath) {
-      mainWindow.loadFile(distPath).catch(() => {});
+  mainWindow.webContents.on('did-fail-load', (event, code, description, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    console.warn('[Main] Failed to load app:', description);
+    if (!url.startsWith('file:') && fs.existsSync(distPath)) {
+      void mainWindow?.loadFile(distPath).catch(() => {});
     }
   });
 
-  if (process.env.VITE_DEV_SERVER_URL) {
+  if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
   } else if (fs.existsSync(distPath)) {
     mainWindow.loadFile(distPath);
-  } else {
+  } else if (!app.isPackaged) {
     mainWindow.loadURL('http://localhost:5173').catch(() => {
       mainWindow.loadFile(distPath);
     });
   }
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
 }
 
 ipcMain.on('sc:discord-presence', (event, track) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return;
+  if (!isAppFrame(event)) return;
   discordPresence.update(buildDiscordActivity(track));
 });
 
 ipcMain.on('sc:overlay-sync-state', (event, state) => {
+  if (!isAppFrame(event)) return;
   cachedOverlayState = state;
   safeSend(overlayWindow, 'sc:overlay-state', state);
 });
 
 ipcMain.on('sc:overlay-action', (event, data) => {
+  if (!isAppFrame(event, true) || event.sender !== overlayWindow?.webContents) return;
   const { action, payload } = data || {};
   if (action === 'expand-app' || action === 'restore') {
     try {
@@ -675,13 +770,13 @@ ipcMain.on('sc:overlay-action', (event, data) => {
 });
 
 ipcMain.on('sc:overlay-pointer-captured', (event, captured) => {
-  if (!isWindows || event.sender !== overlayWindow?.webContents) return;
+  if (!isWindows || !isAppFrame(event, true) || event.sender !== overlayWindow?.webContents) return;
   overlayPointerCaptured = captured === true;
   updateOverlayInput();
 });
 
 ipcMain.on('sc:overlay-move', (event, deltaX, deltaY) => {
-  if (event.sender !== overlayWindow?.webContents || ![deltaX, deltaY].every(Number.isFinite)) return;
+  if (isWayland || !isAppFrame(event, true) || event.sender !== overlayWindow?.webContents || ![deltaX, deltaY].every(Number.isFinite)) return;
   const bounds = overlayWindow.getBounds();
   const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const next = fitInWorkArea({ ...bounds, x: bounds.x + deltaX, y: bounds.y + deltaY }, workArea);
@@ -689,33 +784,35 @@ ipcMain.on('sc:overlay-move', (event, deltaX, deltaY) => {
 });
 
 ipcMain.handle('sc:resize-overlay', (event, payload) => {
-  if (event.sender !== overlayWindow?.webContents) return;
+  if (!isAppFrame(event, true) || event.sender !== overlayWindow?.webContents) return;
   const card = readCardSize(payload);
   if (!card) return;
   overlayCard = card;
   const bounds = overlayWindow.getBounds();
-  const { workArea } = screen.getDisplayMatching(bounds);
+  const { workArea } = screen.getDisplayMatching(isWayland && mainWindow ? mainWindow.getBounds() : bounds);
   const size = getWindowSize(card, overlayPadding);
   const width = Math.min(size.width, workArea.width);
   const height = Math.min(size.height, workArea.height);
   const widthChange = width - bounds.width;
   const x = bounds.x - widthChange * (payload.anchor === 'left' ? 0 : payload.anchor === 'right' ? 1 : 0.5);
   const next = fitInWorkArea({ x, y: bounds.y, width, height }, workArea);
-  if (next.width === bounds.width && next.height === bounds.height && next.x === bounds.x && next.y === bounds.y) {
+  if (next.width === bounds.width && next.height === bounds.height && (isWayland || (next.x === bounds.x && next.y === bounds.y))) {
     updateOverlayInput();
     return;
   }
   const toggleResizable = process.platform === 'linux';
   if (toggleResizable) overlayWindow.setResizable(true);
   try {
-    overlayWindow.setBounds(next);
+    if (isWayland) overlayWindow.setSize(next.width, next.height);
+    else overlayWindow.setBounds(next);
   } finally {
     if (toggleResizable) overlayWindow.setResizable(false);
   }
   updateOverlayInput();
 });
 
-ipcMain.handle('sc:restore-main-window', () => {
+ipcMain.handle('sc:restore-main-window', (event) => {
+  if (!isAppFrame(event, true)) return;
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -730,21 +827,40 @@ ipcMain.handle('sc:restore-main-window', () => {
   }
 });
 
-ipcMain.handle('sc:toggle-overlay', (event, explicitShow) => {
+handleApp('sc:toggle-overlay', (event, explicitShow) => {
   const win = createOverlayWindow();
   const shouldShow = explicitShow !== undefined ? explicitShow : !win.isVisible();
   if (shouldShow) {
-    win.showInactive();
-    win.setAlwaysOnTop(true, 'screen-saver');
-    if (cachedOverlayState) {
-      safeSend(win, 'sc:overlay-state', cachedOverlayState);
-    }
+    showOverlay(win);
     return true;
   } else {
     win.hide();
     return false;
   }
 });
+
+function isPinterestUrl(value, mediaOnly = false) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+      (/(^|\.)pinimg\.com$/.test(url.hostname) || (!mediaOnly && /(^|\.)(pinterest\.com|pin\.it)$/.test(url.hostname)));
+  } catch { return false; }
+}
+
+async function fetchPinterestPage(start, options) {
+  const signal = AbortSignal.timeout(8000);
+  let target = start;
+  for (let hops = 0; hops < 6; hops++) {
+    if (!isPinterestUrl(target)) throw new Error('Pinterest redirected to an unsupported host');
+    const response = await fetchWithManualRedirect(target, { ...options, signal });
+    if (response.status < 300 || response.status >= 400) return response;
+    await response.body?.cancel();
+    const next = response.headers.get('Location');
+    if (!next) throw new Error('Pinterest redirect had no target');
+    target = new URL(next, target).href;
+  }
+  throw new Error('Too many Pinterest redirects');
+}
 
 async function resolvePinimgOriginal(rawUrl) {
   if (!rawUrl || !rawUrl.includes('pinimg.com')) return rawUrl;
@@ -755,7 +871,7 @@ async function resolvePinimgOriginal(rawUrl) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 2000);
-      const res = await fetch(u, { method: 'HEAD', signal: ctrl.signal });
+      const res = await net.fetch(u, { method: 'HEAD', signal: ctrl.signal, redirect: 'error', credentials: 'omit' });
       clearTimeout(timer);
       return res.ok;
     } catch {
@@ -779,21 +895,24 @@ async function resolvePinimgOriginal(rawUrl) {
   return rawUrl;
 }
 
-ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
+handleApp('sc:search-pinterest', async (event, query, animated) => {
   try {
     const cleanQuery = (query || 'dark aesthetic').trim();
     const fullQuery = animated
       ? `site:pinterest.com ${cleanQuery} gif loop`
       : `site:pinterest.com ${cleanQuery} wallpaper 4k`;
 
-    const tokenRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
+    const searchSignal = AbortSignal.timeout(10000);
+    const tokenRes = await net.fetch(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
+      signal: searchSignal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
       },
     });
-    const html = await tokenRes.text();
+    if (!tokenRes.ok) throw new Error(`Image search: HTTP ${tokenRes.status}`);
+    const html = (await readLimitedBody(tokenRes, 2_000_000)).toString('utf8');
     const match = html.match(/vqd=["']?([0-9-]+)["']?/i) || html.match(/vqd=([0-9-]+)/i);
     if (!match) return [];
 
@@ -801,17 +920,19 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
     const filterParam = animated ? '&f=type:gif' : '';
     const apiReq = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(fullQuery)}&vqd=${vqd}${filterParam}`;
 
-    const res = await fetch(apiReq, {
+    const res = await net.fetch(apiReq, {
+      signal: searchSignal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
       },
     });
-    const data = await res.json();
-    const items = data.results || [];
+    if (!res.ok) throw new Error(`Image search: HTTP ${res.status}`);
+    const data = JSON.parse((await readLimitedBody(res, 2_000_000)).toString('utf8'));
+    const items = Array.isArray(data.results) ? data.results : [];
 
     const filtered = items
       .filter((item) => {
-        if (!item.image || !item.image.startsWith('http')) return false;
+        if (!isPinterestUrl(item?.image, true)) return false;
         if (item.image.includes('d53b014d86a6b6761bf649a0ed813c2b')) return false;
         if (item.image.includes('bing.net') || item.image.includes('gstatic.com')) return false;
         if (item.width && item.width < (animated ? 720 : 1200)) return false;
@@ -826,7 +947,7 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
         try {
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), 1800);
-          const headRes = await fetch(fullUrl, { method: 'HEAD', signal: ctrl.signal });
+          const headRes = await net.fetch(fullUrl, { method: 'HEAD', signal: ctrl.signal, redirect: 'error', credentials: 'omit' });
           clearTimeout(timer);
           if (!headRes.ok) return null;
         } catch {
@@ -866,26 +987,26 @@ ipcMain.handle('sc:search-pinterest', async (event, query, animated) => {
   }
 });
 
-ipcMain.handle('sc:resolve-pinterest-url', async (event, pinUrl) => {
+handleApp('sc:resolve-pinterest-url', async (event, pinUrl) => {
   try {
     const trimmed = (pinUrl || '').trim();
-    if (!trimmed) return { success: false, error: 'Empty URL' };
+    if (!isPinterestUrl(trimmed)) return { success: false, error: 'Invalid Pinterest URL' };
 
-    if (/\.(jpg|jpeg|png|webp|gif|mp4|webm)(\?.*)?$/i.test(trimmed)) {
-      const origUrl = trimmed.replace(/\/(?:236x|474x|564x|736x|1200x)\//, '/originals/');
+    if (/\.(jpg|jpeg|png|webp|gif|mp4|webm)$/i.test(new URL(trimmed).pathname) && isPinterestUrl(trimmed, true)) {
+      const origUrl = await resolvePinimgOriginal(trimmed);
       const isVideo = /\.(mp4|webm)(\?.*)?$/i.test(origUrl);
       return { success: true, url: origUrl, type: isVideo ? 'video' : 'image' };
     }
 
-    const res = await fetch(trimmed, {
+    const res = await fetchPinterestPage(trimmed, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      redirect: 'follow',
     });
-    const html = await res.text();
+    if (!res.ok) throw new Error(`Pinterest: HTTP ${res.status}`);
+    const html = (await readLimitedBody(res, 4_000_000)).toString('utf8');
 
     const mp4Matches = [...html.matchAll(/https:\/\/(?:v1\.pinimg\.com|v\.pinimg\.com)[^"'<>\s]+\.mp4/g)].map((m) => m[0]);
     if (mp4Matches.length > 0) {
@@ -894,7 +1015,7 @@ ipcMain.handle('sc:resolve-pinterest-url', async (event, pinUrl) => {
     }
 
     const ogVideo = html.match(/<meta property="og:video" content="([^"]+)"/);
-    if (ogVideo) {
+    if (ogVideo && isPinterestUrl(ogVideo[1], true)) {
       return { success: true, url: ogVideo[1], type: 'video' };
     }
 
@@ -916,7 +1037,7 @@ ipcMain.handle('sc:resolve-pinterest-url', async (event, pinUrl) => {
     }
 
     const ogImg = html.match(/<meta property="og:image" content="([^"]+)"/);
-    if (ogImg && !ogImg[1].includes('d53b014d86a6b6761bf649a0ed813c2b')) {
+    if (ogImg && isPinterestUrl(ogImg[1], true) && !ogImg[1].includes('d53b014d86a6b6761bf649a0ed813c2b')) {
       const upgraded = ogImg[1].replace(/\/(?:736x|1200x|564x|474x)\//, '/originals/');
       return { success: true, url: upgraded, type: 'image' };
     }
@@ -927,11 +1048,11 @@ ipcMain.handle('sc:resolve-pinterest-url', async (event, pinUrl) => {
   }
 });
 
-ipcMain.handle('sc:window-minimize', () => {
+handleApp('sc:window-minimize', () => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
 });
 
-ipcMain.handle('sc:window-maximize', () => {
+handleApp('sc:window-maximize', () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
@@ -941,34 +1062,36 @@ ipcMain.handle('sc:window-maximize', () => {
   }
 });
 
-ipcMain.handle('sc:window-close', () => {
+handleApp('sc:window-close', () => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
 });
 
-ipcMain.handle('sc:select-save-file', async (event, defaultName) => {
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Audio Track',
-    defaultPath: path.join(app.getPath('downloads'), defaultName),
-    filters: [{ name: 'Audio Files (*.m4a, *.mp3)', extensions: ['m4a', 'mp3'] }],
-  });
-  if (result.canceled || !result.filePath) {
-    return null;
-  }
-  return result.filePath;
-});
+handleApp('sc:get-download-folder', () => preferredDownloadFolder() || getDownloadsPath());
 
-ipcMain.handle('sc:select-download-folder', async () => {
+handleApp('sc:select-download-folder', async (_event, saveAsDefault) => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Select Destination Folder for Downloads',
+    defaultPath: preferredDownloadFolder() || getDownloadsPath(),
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
     return null;
   }
-  return result.filePaths[0];
+  const selected = await fs.promises.realpath(result.filePaths[0]);
+  if (saveAsDefault === true) saveDownloadFolder(selected);
+  else authorizedDownloadFolders.add(selected);
+  return selected;
 });
 
-ipcMain.handle('sc:select-background-file', async () => {
+function backgroundGrants() {
+  const file = path.join(app.getPath('userData'), 'background-files.json');
+  try { return { file, entries: JSON.parse(fs.readFileSync(file, 'utf8')) }; }
+  catch { return { file, entries: {} }; }
+}
+
+const backgroundExtension = /\.(gif|mp4|webm|m4v|mov|mkv|png|jpe?g|webp)$/i;
+
+handleApp('sc:select-background-file', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose Background (GIF, Video, Image)',
     properties: ['openFile'],
@@ -977,43 +1100,38 @@ ipcMain.handle('sc:select-background-file', async () => {
         name: 'Media Files (*.gif, *.mp4, *.webm, *.m4v, *.mov, *.png, *.jpg, *.jpeg, *.webp)',
         extensions: ['gif', 'mp4', 'webm', 'm4v', 'mov', 'png', 'jpg', 'jpeg', 'webp'],
       },
-      { name: 'All Files (*.*)', extensions: ['*'] },
     ],
   });
   if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
     return null;
   }
-  const filePath = result.filePaths[0];
-  const normalized = filePath.replace(/\\/g, '/');
-  const isVideo = /\.(mp4|webm|m4v|mov|mkv)$/i.test(normalized);
+  const filePath = await fs.promises.realpath(result.filePaths[0]);
+  if (!backgroundExtension.test(filePath)) return null;
+  const { file, entries } = backgroundGrants();
+  const id = randomUUID();
+  entries[id] = filePath;
+  if (Object.keys(entries).length > 64) delete entries[Object.keys(entries)[0]];
+  fs.writeFileSync(file, JSON.stringify(entries), { mode: 0o600 });
   return {
-    url: `local-media://asset/${normalized}`,
-    type: isVideo ? 'video' : 'image',
+    url: `local-media://asset/${id}`,
+    type: /\.(mp4|webm|m4v|mov|mkv)$/i.test(filePath) ? 'video' : 'image',
     fileName: path.basename(filePath),
   };
 });
 
-ipcMain.handle('sc:get-client-id', async (event, forceRefresh) => {
+handleApp('sc:get-client-id', async (event, forceRefresh) => {
   return fetchSoundCloudClientId(Boolean(forceRefresh));
 });
 
-ipcMain.handle('sc:sync-session', async () => {
+handleApp('sc:sync-session', async () => {
   try {
-    const targetSession = session.defaultSession;
+    const targetSession = session.fromPartition('soundcloud-login');
     if (!targetSession) return { success: false, error: 'Session unavailable' };
 
     const cookies = await targetSession.cookies.get({ domain: '.soundcloud.com' });
     const oauthCookie = cookies.find((c) => c.name === 'oauth_token');
-    const clientId = await fetchSoundCloudClientId();
-
-    if (oauthCookie && oauthCookie.value) {
-      return { success: true, token: oauthCookie.value, clientId };
-    }
-
-    const allCookies = await targetSession.cookies.get({});
-    const fallbackOauth = allCookies.find((c) => c.name.toLowerCase().includes('oauth'));
-    if (fallbackOauth && fallbackOauth.value) {
-      return { success: true, token: fallbackOauth.value, clientId };
+    if (oauthCookie?.value && (!oauthCookie.expirationDate || oauthCookie.expirationDate > Date.now() / 1000)) {
+      return { success: true, token: oauthCookie.value, clientId: await fetchSoundCloudClientId() };
     }
 
     return { success: false, error: 'No active SoundCloud session cookie found' };
@@ -1028,6 +1146,18 @@ let loginWebContentsId = null;
 function installSessionHeaderHooks(targetSession) {
   if (!targetSession) return;
   const filter = { urls: ['*://*.soundcloud.com/*', '*://*.sndcdn.com/*'] };
+  targetSession.webRequest.onHeadersReceived({ urls: ['https://*.sndcdn.com/*'] }, (details, callback) => {
+    if (details.webContentsId !== mainWindow?.webContents.id || details.resourceType !== 'xhr') {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
+    const headers = { ...details.responseHeaders };
+    if (!Object.keys(headers).some((name) => name.toLowerCase() === 'access-control-allow-origin')) {
+      headers['Access-Control-Allow-Origin'] = ['*'];
+    }
+    callback({ responseHeaders: headers });
+  });
+
   targetSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
     const reqHeaders = { ...details.requestHeaders };
 
@@ -1054,21 +1184,23 @@ function installSessionHeaderHooks(targetSession) {
   });
 }
 
-ipcMain.handle('sc:load-auth-session', () => loadSavedAuthSession());
-ipcMain.handle('sc:save-auth-session', (event, data) => {
-  saveAuthSessionFile(data);
-  return { success: true };
+handleApp('sc:load-auth-session', () => loadSavedAuthSession());
+handleApp('sc:save-auth-session', (event, data) => {
+  return { success: saveAuthSessionFile(data) };
 });
-ipcMain.handle('sc:clear-auth-session', async () => {
+handleApp('sc:clear-auth-session', async () => {
   clearAuthSessionFile();
-  try {
-    if (session.defaultSession) {
-      await session.defaultSession.clearStorageData({ storages: ['cookies'] });
-    }
-  } catch {}
+  await Promise.all([session.defaultSession, session.fromPartition('soundcloud-login')].map(async (target) => {
+    const cookies = await target.cookies.get({ domain: 'soundcloud.com' });
+    await Promise.all(cookies.map((cookie) => {
+      const host = (cookie.domain || 'soundcloud.com').replace(/^\./, '');
+      return target.cookies.remove(`https://${host}${cookie.path || '/'}`, cookie.name);
+    }));
+  }));
   return { success: true };
 });
-ipcMain.handle('sc:open-external', (event, url) => {
+
+handleApp('sc:open-external', (event, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
     shell.openExternal(url);
     return true;
@@ -1076,38 +1208,74 @@ ipcMain.handle('sc:open-external', (event, url) => {
   return false;
 });
 
-ipcMain.handle('sc:api-fetch', async (event, { url, method = 'GET', headers = {}, body = null, timeoutMs = 15000 }) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+handleApp('sc:api-abort', (_event, requestId) => {
+  if (typeof requestId === 'string') activeApiRequests.get(requestId)?.abort();
+});
+
+handleApp('sc:api-fetch', async (event, options) => {
+  const { url, method = 'GET', headers = {}, body, requestId } = options || {};
+  let controller;
   try {
-    const res = await net.fetch(url, {
-      method,
-      headers: { ...DEFAULT_HEADERS, ...headers },
-      body: body || undefined,
-      signal: controller.signal,
+    const target = new URL(url);
+    const waveform = /^waveform\.sndcdn\.com$/.test(target.hostname) && /^\/[a-zA-Z0-9._/-]+$/.test(target.pathname);
+    const lyrics = (target.hostname === 'lrclib.net' && ['/api/get', '/api/search'].includes(target.pathname)) ||
+      (target.hostname === 'api.lyrics.ovh' && target.pathname.startsWith('/v1/'));
+    const soundcloud = isSoundCloudApi(target);
+    if (target.protocol !== 'https:' || target.port || target.username || target.password ||
+        (!soundcloud && !((waveform || lyrics) && method === 'GET'))) throw new Error('Unsupported API URL');
+    if (!['GET', 'HEAD', 'PUT', 'DELETE', 'POST'].includes(method)) throw new Error('Unsupported API method');
+    if (body !== undefined && (typeof body !== 'string' || Buffer.byteLength(body) > 256_000 || ['GET', 'HEAD'].includes(method))) {
+      throw new Error('Invalid API request body');
+    }
+    if (activeApiRequests.size >= 32) throw new Error('Too many simultaneous network requests');
+    controller = new AbortController();
+    if (typeof requestId === 'string') activeApiRequests.set(requestId, controller);
+    const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(1000, Math.min(15000, options.timeoutMs)) : 10000;
+    const outbound = new Headers(soundcloud ? DEFAULT_HEADERS : {});
+    for (const [key, value] of Object.entries(headers)) {
+      if (['accept', 'content-type'].includes(key.toLowerCase()) || (soundcloud && key.toLowerCase() === 'authorization')) {
+        outbound.set(key, value);
+      }
+    }
+    const res = await net.fetch(target.href, {
+      method, headers: outbound, body, credentials: 'omit', redirect: 'error',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]),
     });
-    const text = await res.text();
-    return {
-      ok: res.ok,
-      status: res.status,
-      statusText: res.statusText,
-      body: text,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      statusText: err?.message || 'Network error',
-      body: '',
-      error: err?.message || 'Network error',
-    };
+    const data = await readLimitedBody(res, 8 * 1024 * 1024);
+    return { ok: res.ok, status: res.status, statusText: res.statusText,
+      retryAfter: res.headers.get('Retry-After'), body: data.toString('utf8') };
+  } catch (error) {
+    return { ok: false, status: 0, statusText: 'Network error', body: '', error: error.message };
   } finally {
-    clearTimeout(timer);
+    if (activeApiRequests.get(requestId) === controller) activeApiRequests.delete(requestId);
   }
 });
 
-ipcMain.handle('sc:set-proxy', async (event, proxyRule) => {
-  const rule = proxyRule && proxyRule.trim();
+async function readLimitedBody(response, limit) {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        throw new Error('Response exceeds size limit');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, length);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+handleApp('sc:set-proxy', async (event, proxyRule) => {
+  const rule = proxyRule && parseProxyHostPort(proxyRule)?.rule;
+  if (proxyRule && !rule) return { success: false, error: 'Invalid proxy address', status: activeNetworkStatus };
   const settings = loadNetworkSettings();
   if (rule) {
     settings.mode = 'manual';
@@ -1125,92 +1293,106 @@ ipcMain.handle('sc:set-proxy', async (event, proxyRule) => {
   return { success: true, proxy: status.proxyRule, status };
 });
 
-ipcMain.handle('sc:test-proxy', async (event, rule) => {
+handleApp('sc:test-proxy', async (event, rule) => {
   return testProxyRule(rule);
 });
 
-ipcMain.handle('sc:detect-local-proxy', () => detectLocalProxy());
+handleApp('sc:detect-local-proxy', () => detectLocalProxy());
 
-ipcMain.handle('sc:get-network-status', () => ({
+handleApp('sc:get-network-status', () => ({
   ...activeNetworkStatus,
   builtin: builtinBypass.getStatus(),
 }));
 
-ipcMain.handle('sc:refresh-network-route', async () => {
+handleApp('sc:refresh-network-route', async () => {
   return applyNetworkRoute();
 });
 
-ipcMain.handle('sc:set-network-mode', async (event, { mode, manualProxy }) => {
+handleApp('sc:set-network-mode', async (event, { mode, manualProxy }) => {
   const settings = loadNetworkSettings();
   const nextMode = ['auto', 'builtin', 'manual', 'direct'].includes(mode) ? mode : 'auto';
   settings.mode = nextMode;
   settings.builtinProxyEnabled = nextMode === 'builtin';
-  if (typeof manualProxy === 'string') {
-    settings.manualProxy = manualProxy.trim() || null;
-    if (settings.manualProxy) saveProxySettings(settings.manualProxy);
+  if (nextMode === 'manual') {
+    const parsed = parseProxyHostPort(manualProxy ?? settings.manualProxy);
+    if (!parsed) return { success: false, error: 'Invalid proxy address', status: activeNetworkStatus };
+    settings.manualProxy = parsed.rule;
+    saveProxySettings(parsed.rule);
   }
   saveNetworkSettings(settings);
   const status = await applyNetworkRoute();
   return { success: true, status };
 });
 
-ipcMain.handle('sc:open-login', async () => {
-  await applyNetworkRoute();
+let openingLogin = false;
+handleApp('sc:open-login', async () => {
+  if (openingLogin || loginWebContentsId !== null) return { success: false, error: 'SoundCloud login is already open' };
+  openingLogin = true;
+  try {
+    await applyNetworkRoute();
+    const loginSession = session.fromPartition('soundcloud-login');
+    await loginSession.setProxy(getSessionProxyConfigForCurrentState());
+    await loginSession.closeAllConnections();
+    installSessionHeaderHooks(loginSession);
 
-  return new Promise((resolve) => {
-    const loginWin = new BrowserWindow({
-      width: 520,
-      height: 720,
-      parent: mainWindow,
-      modal: true,
-      title: 'Sign in to SoundCloud',
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-      },
-    });
+    return await new Promise((resolve) => {
+      const loginWin = new BrowserWindow({
+        width: 520,
+        height: 720,
+        parent: mainWindow,
+        modal: true,
+        title: 'Sign in to SoundCloud',
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          session: loginSession,
+        },
+      });
 
-    const loginCookies = loginWin.webContents.session.cookies;
-    loginWebContentsId = loginWin.webContents.id;
-    let resolved = false;
+      const loginCookies = loginWin.webContents.session.cookies;
+      loginWebContentsId = loginWin.webContents.id;
+      let resolved = false;
+      let cookieTimer;
 
-    loginTokenCaptureCallback = (authHeader, reqUrl) => {
-      if (authHeader && authHeader.startsWith('OAuth ') && !resolved) {
-        resolved = true;
-        loginTokenCaptureCallback = null;
-        const token = authHeader.replace('OAuth ', '').trim();
-        let clientId = cachedClientId;
-        try {
-          const urlObj = new URL(reqUrl);
-          clientId = urlObj.searchParams.get('client_id') || cachedClientId;
-        } catch {}
+      loginTokenCaptureCallback = (authHeader, reqUrl) => {
+        if (authHeader && authHeader.startsWith('OAuth ') && !resolved) {
+          resolved = true;
+          loginTokenCaptureCallback = null;
+          const token = authHeader.replace('OAuth ', '').trim();
+          let clientId = cachedClientId || fallbackClientId;
+          try {
+            const urlObj = new URL(reqUrl);
+            clientId = urlObj.searchParams.get('client_id') || clientId;
+          } catch {}
 
-        setTimeout(() => {
-          if (!loginWin.isDestroyed()) {
+          setTimeout(() => {
+            if (!loginWin.isDestroyed()) {
+              loginWin.close();
+            }
+          }, 800);
+
+          resolve({ success: true, token, clientId });
+        }
+      };
+
+      const cookieHandler = (event, cookie, cause, removed) => {
+        if (!removed && !resolved && cookie.name === 'oauth_token' && cookie.value && /(^|\.)soundcloud\.com$/i.test(cookie.domain || '')) {
+          clearTimeout(cookieTimer);
+          cookieTimer = setTimeout(async () => {
+            const clientId = await fetchSoundCloudClientId();
+            if (resolved || loginWin.isDestroyed()) return;
+            resolved = true;
+            resolve({ success: true, token: cookie.value, clientId });
             loginWin.close();
-          }
-        }, 800);
+          }, 800);
+        }
+      };
+      loginCookies.on('changed', cookieHandler);
 
-        resolve({ success: true, token, clientId });
-      }
-    };
-
-    const cookieHandler = (event, cookie) => {
-      if (!resolved && cookie.name === 'oauth_token' && cookie.value && /(^|\.)soundcloud\.com$/i.test(cookie.domain || '')) {
-        resolved = true;
-        loginTokenCaptureCallback = null;
-        loginCookies.removeListener('changed', cookieHandler);
-        setTimeout(() => {
-          if (!loginWin.isDestroyed()) loginWin.close();
-        }, 800);
-        resolve({ success: true, token: cookie.value, clientId: cachedClientId });
-      }
-    };
-    loginCookies.on('changed', cookieHandler);
-
-    loginWin.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
-      if (resolved || !isMainFrame || errorCode === -3) return;
-      const html = `<!doctype html>
+      loginWin.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+        if (resolved || !isMainFrame || errorCode === -3) return;
+        const html = `<!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
 <title>Вход в SoundCloud</title>
@@ -1227,93 +1409,72 @@ ipcMain.handle('sc:open-login', async () => {
   <a href="https://soundcloud.com/signin">Повторить загрузку</a>
 </main>
 </html>`;
-      loginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
-    });
+        loginWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+      });
 
-    loginWin.on('closed', () => {
-      loginWebContentsId = null;
-      loginTokenCaptureCallback = null;
-      loginCookies.removeListener('changed', cookieHandler);
-      if (!resolved) {
-        resolved = true;
-        resolve({ success: false, error: 'User closed the window' });
-      }
-    });
-
-    loginWin.loadURL('https://soundcloud.com/signin').catch(() => {});
-  });
-});
-
-ipcMain.handle('sc:download-track', async (event, trackData) => {
-  try {
-    const { title, artist, streamUrl, destinationPath, destinationFolder } = trackData;
-    const cleanArtist = String(artist || 'Artist').replace(/[\\/:*?"<>|\r\n\t]/g, '_').slice(0, 80).trim();
-    const cleanTitle = String(title || 'Track').replace(/[\\/:*?"<>|\r\n\t]/g, '_').slice(0, 100).trim();
-    const sanitizedTitle = `${cleanArtist} - ${cleanTitle}`;
-    const isHls = Boolean(streamUrl && streamUrl.includes('.m3u8'));
-    const ext = isHls ? 'm4a' : 'mp3';
-
-    let targetFile = destinationPath ? path.resolve(destinationPath) : null;
-    if (!targetFile && destinationFolder) {
-      targetFile = path.resolve(destinationFolder, `${sanitizedTitle}.${ext}`);
-    }
-    if (!targetFile) {
-      targetFile = path.resolve(getDownloadsPath(), `${sanitizedTitle}.${ext}`);
-    }
-
-    if (!targetFile.toLowerCase().endsWith(`.${ext}`)) {
-      targetFile = `${targetFile.replace(/\.(?:m4a|mp3)$/i, '')}.${ext}`;
-    }
-
-    const targetDir = path.dirname(targetFile);
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
-    }
-
-    if (isHls) {
-      const m3u8Content = await fetchText(streamUrl);
-      const lines = m3u8Content.split('\n').map((l) => l.trim());
-      const segmentUrls = [];
-
-      for (const line of lines) {
-        if (line.startsWith('#EXT-X-MAP:')) {
-          const uri = line.match(/(?:^|[:,])URI="([^"]+)"/)?.[1];
-          if (uri) segmentUrls.push(new URL(uri, streamUrl).href);
-        } else if (line && !line.startsWith('#')) {
-          segmentUrls.push(new URL(line, streamUrl).href);
+      loginWin.on('closed', () => {
+        clearTimeout(cookieTimer);
+        loginWebContentsId = null;
+        loginTokenCaptureCallback = null;
+        loginCookies.removeListener('changed', cookieHandler);
+        if (!resolved) {
+          resolved = true;
+          resolve({ success: false, error: 'User closed the window' });
         }
-      }
+      });
 
-      if (segmentUrls.length === 0) {
-        throw new Error('No audio segments found in HLS stream');
-      }
-
-      const chunks = [];
-      for (const segUrl of segmentUrls) {
-        const chunk = await fetchBuffer(segUrl);
-        chunks.push(chunk);
-      }
-
-      const audioBuffer = Buffer.concat(chunks);
-      fs.writeFileSync(targetFile, audioBuffer);
-      return { success: true, filePath: targetFile };
-    } else {
-      const audioBuffer = await fetchBuffer(streamUrl);
-      fs.writeFileSync(targetFile, audioBuffer);
-      return { success: true, filePath: targetFile };
-    }
-  } catch (err) {
-    return { success: false, error: err.message };
+      loginWin.loadURL('https://soundcloud.com/signin').catch(() => {});
+  });
+  } finally {
+    openingLogin = false;
   }
 });
 
-ipcMain.handle('sc:open-downloads-folder', () => {
-  shell.openPath(getDownloadsPath());
-  return true;
+const authorizedDownloadFolders = new Set();
+
+handleApp('sc:download-track', async (_event, trackData) => {
+  try {
+    const { title, artist, streamUrl, protocol, mimeType, destinationFolder } = trackData || {};
+    if (destinationFolder && !authorizedDownloadFolders.has(destinationFolder)) {
+      throw new Error('Choose the download folder first');
+    }
+    const clean = (value, fallback) => String(value || fallback).replace(/[\\/:*?"<>|\r\n\t]/g, '_').trim().slice(0, 64);
+    const filename = `${clean(artist, 'Artist')} - ${clean(title, 'Track')}`;
+    return await writeDownload({
+      fetch: fetchWithManualRedirect,
+      readLimitedBody,
+      url: streamUrl,
+      hls: protocol === 'hls',
+      mimeType,
+      chooseDestination: async (extension) => {
+        const name = `${filename}.${extension}`;
+        if (destinationFolder) return { file: path.join(destinationFolder, name), overwrite: false };
+        const selection = await dialog.showSaveDialog(mainWindow, {
+          title: 'Save Audio Track',
+          defaultPath: path.join(preferredDownloadFolder() || getDownloadsPath(), name),
+          filters: [{ name: 'Audio', extensions: [extension] }],
+        });
+        if (selection.canceled || !selection.filePath) return null;
+        const chosen = selection.filePath;
+        // A different extension indicates a different file than the one selected in the dialog.
+        if (path.extname(chosen).toLowerCase() !== `.${extension}`) {
+          return { file: `${chosen}.${extension}`, overwrite: false };
+        }
+        return { file: chosen, overwrite: true };
+      },
+    });
+  } catch (error) {
+    return { success: false, error: error.message, status: error.status };
+  }
 });
 
-ipcMain.handle('sc:get-network-settings', () => loadNetworkSettings());
-ipcMain.handle('sc:set-doh', async (event, enabled) => {
+handleApp('sc:open-downloads-folder', async () => {
+  const error = await shell.openPath(preferredDownloadFolder() || getDownloadsPath());
+  return { success: !error, error: error || undefined };
+});
+
+handleApp('sc:get-network-settings', () => loadNetworkSettings());
+handleApp('sc:set-doh', async (event, enabled) => {
   const settings = loadNetworkSettings();
   settings.dohEnabled = !!enabled;
   saveNetworkSettings(settings);
@@ -1321,18 +1482,18 @@ ipcMain.handle('sc:set-doh', async (event, enabled) => {
   return { success: true, requiresRestart: false, status };
 });
 
-ipcMain.handle('sc:builtin-proxy-start', async (event, port) => {
+handleApp('sc:builtin-proxy-start', async (event, port) => {
   const settings = loadNetworkSettings();
   settings.mode = 'builtin';
   settings.builtinProxyEnabled = true;
-  if (port && Number(port) > 0) settings.builtinProxyPort = Number(port);
+  if (Number.isInteger(port) && port > 0 && port <= 65535) settings.builtinProxyPort = port;
   saveNetworkSettings(settings);
   const status = await applyNetworkRoute();
   const bStatus = builtinBypass.getStatus();
   return { success: bStatus.running, port: bStatus.port, proxy: bStatus.proxy, status };
 });
 
-ipcMain.handle('sc:builtin-proxy-stop', async () => {
+handleApp('sc:builtin-proxy-stop', async () => {
   const settings = loadNetworkSettings();
   settings.mode = 'auto';
   settings.builtinProxyEnabled = false;
@@ -1341,8 +1502,8 @@ ipcMain.handle('sc:builtin-proxy-stop', async () => {
   return { success: true, status };
 });
 
-ipcMain.handle('sc:builtin-proxy-status', () => builtinBypass.getStatus());
-ipcMain.handle('sc:relaunch-app', () => {
+handleApp('sc:builtin-proxy-status', () => builtinBypass.getStatus());
+handleApp('sc:relaunch-app', () => {
   app.relaunch();
   app.quit();
   return { success: true };
@@ -1352,27 +1513,18 @@ app.whenReady().then(async () => {
   try {
 
     try {
-      protocol.handle('local-media', (request) => {
+      protocol.handle('local-media', async (request) => {
+        const url = new URL(request.url);
+        const id = url.pathname.slice(1);
+        if (url.host !== 'asset' || !/^[a-f0-9-]{36}$/.test(id)) return new Response(null, { status: 404 });
+        const approved = backgroundGrants().entries[id];
+        if (typeof approved !== 'string' || !backgroundExtension.test(approved)) return new Response(null, { status: 404 });
         try {
-          const u = new URL(request.url);
-          let decoded = decodeURIComponent(u.pathname);
-          if (u.host && /^[a-zA-Z]$/.test(u.host)) {
-            decoded = u.host + ':' + decoded;
-          } else if (u.host && u.host !== 'asset' && u.host !== 'local' && u.host !== 'localhost') {
-            decoded = u.host + decoded;
-          }
-          if (/^\/[a-zA-Z]:/.test(decoded)) {
-            decoded = decoded.slice(1);
-          }
-          const targetPath = path.resolve(decoded);
-          if (!fs.existsSync(targetPath)) {
-            console.error('[local-media] File not found:', targetPath);
-            return new Response('File not found: ' + targetPath, { status: 404 });
-          }
-          const fileUrl = pathToFileURL(targetPath).toString();
-          return net.fetch(fileUrl);
-        } catch (err) {
-          return new Response('Media streaming error: ' + err.message, { status: 500 });
+          if (await fs.promises.realpath(approved) !== approved) return new Response(null, { status: 404 });
+          const range = request.headers.get('Range');
+          return net.fetch(pathToFileURL(approved).href, { headers: range ? { Range: range } : {} });
+        } catch {
+          return new Response(null, { status: 404 });
         }
       });
     } catch (e) {
@@ -1381,10 +1533,10 @@ app.whenReady().then(async () => {
 
     installSessionHeaderHooks(session.defaultSession);
 
-    await applyNetworkRoute();
+    await applyNetworkRoute().catch((error) => console.warn('[Network] Could not configure route:', error.message));
 
     setupUpdates({
-      isMainWindow: (event) => event.sender === mainWindow?.webContents,
+      isMainWindow: (event) => isAppFrame(event),
       notify: (status) => safeSend(mainWindow, 'sc:update-status-changed', status),
       getProxyConfig: getSessionProxyConfigForCurrentState,
     });
@@ -1395,7 +1547,8 @@ app.whenReady().then(async () => {
       if (fs.existsSync(savedIdPath)) {
         const idData = JSON.parse(fs.readFileSync(savedIdPath, 'utf-8'));
         if (idData && idData.clientId) {
-          cachedClientId = idData.clientId;
+          cachedClientId = /^[a-zA-Z0-9]{32}$/.test(idData.clientId) ? idData.clientId : '';
+          clientIdFetchedAt = Number(idData.ts) || 0;
         }
       }
     } catch {}
@@ -1414,13 +1567,13 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!isMac) {
     app.quit();
   }
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  else if (mainWindow.isMinimized()) mainWindow.restore();
+  else mainWindow.show();
 });

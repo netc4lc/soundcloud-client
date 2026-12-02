@@ -1,3 +1,4 @@
+import { soundcloudApi } from '@/services/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -51,7 +52,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [themes] = useState<ThemeDefinition[]>(themeService.getAllThemes());
   const [bgConfig, setBgConfig] = useState<CustomBackground>(themeService.getBackground());
   const [customUrl, setCustomUrl] = useState(bgConfig.url || '');
-  const [downloadFolder, setDownloadFolder] = useState<string>('Default (Downloads/SoundCloud)');
+  const [downloadFolder, setDownloadFolder] = useState('');
+  const [folderError, setFolderError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    window.electronAPI?.getDownloadFolder?.().then((folder) => {
+      if (active) setDownloadFolder(folder);
+    }).catch((error: Error) => {
+      if (active) setFolderError(error.message);
+    });
+    return () => { active = false; };
+  }, []);
   const [syncingSession, setSyncingSession] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
@@ -211,7 +223,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSyncingSession(true);
     setSyncStatus(null);
     try {
-      const res = await authService.syncSessionFromCookies();
+      const res = await soundcloudApi.syncSessionFromCookies();
       if (res.success) {
         setSyncStatus(t('loginSuccess'));
         setTimeout(() => window.location.reload(), 1000);
@@ -226,16 +238,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleChooseFolder = async () => {
-    if (!(window as any).electronAPI?.selectDownloadFolder) return;
-    const folder = await (window as any).electronAPI.selectDownloadFolder();
-    if (folder) {
-      setDownloadFolder(folder);
+    setFolderError('');
+    try {
+      const folder = await window.electronAPI?.selectDownloadFolder(true);
+      if (folder) setDownloadFolder(folder);
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : t('downloadsFolderError'));
     }
   };
 
-  const handleOpenFolder = () => {
-    if ((window as any).electronAPI?.openDownloadsFolder) {
-      (window as any).electronAPI.openDownloadsFolder();
+  const handleOpenFolder = async () => {
+    setFolderError('');
+    try {
+      const result = await window.electronAPI?.openDownloadsFolder();
+      if (result && !result.success) setFolderError(result.error || t('downloadsFolderError'));
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : t('downloadsFolderError'));
     }
   };
 
@@ -1047,7 +1065,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row items-center gap-3 p-3.5 rounded-sc-card bg-sc-surface-2 border border-sc-border">
             <Folder size={18} className="text-sc-accent shrink-0" />
             <span className="text-xs font-mono text-sc-text-secondary truncate flex-1 min-w-0 w-full sm:w-auto">
-              {downloadFolder}
+              {downloadFolder || t('downloadsDefaultFolder')}
             </span>
             <div className="flex items-center gap-2 shrink-0">
               <Button size="sm" variant="secondary" onClick={handleChooseFolder}>
@@ -1058,6 +1076,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </Button>
             </div>
           </div>
+          {folderError && <p role="alert" className="text-xs text-red-400">{folderError}</p>}
         </div>
       )}
 
@@ -1120,8 +1139,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   variant="danger"
                   icon={<LogOut size={13} />}
                   onClick={() => {
-                    authService.logout();
-                    window.location.reload();
+                    void authService.logout().then(() => window.location.reload()).catch(() => setSyncStatus(t('loginNetworkError')));
                   }}
                 >
                   {t('logout')}

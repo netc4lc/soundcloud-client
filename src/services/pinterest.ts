@@ -38,26 +38,24 @@ export class PinterestService {
     const cleanQuery = query.trim() || 'dark aesthetic';
 
     if (window.electronAPI?.searchPinterest) {
-      try {
-        const results = await window.electronAPI.searchPinterest(cleanQuery, animated);
-        if (results && results.length > 0) return results;
-      } catch (err) {
-        console.warn('Native Pinterest search failed, trying direct fetch:', err);
-      }
+      return window.electronAPI.searchPinterest(cleanQuery, animated);
     }
 
     try {
+      const signal = AbortSignal.timeout(9000);
       const fullQuery = animated
         ? `site:pinterest.com ${cleanQuery} gif loop`
         : `site:pinterest.com ${cleanQuery} wallpaper 4k`;
       const searchUrl = `https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`;
 
       const tokenRes = await fetch(searchUrl, {
+        signal,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         },
       });
+      if (!tokenRes.ok) throw new Error(`Image search: HTTP ${tokenRes.status}`);
       const html = await tokenRes.text();
       const match = html.match(/vqd=["']?([0-9-]+)["']?/i) || html.match(/vqd=([0-9-]+)/i);
       if (!match) return [];
@@ -67,11 +65,13 @@ export class PinterestService {
       const apiReq = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(fullQuery)}&vqd=${vqd}${filterParam}`;
 
       const res = await fetch(apiReq, {
+        signal,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         },
       });
 
+      if (!res.ok) throw new Error(`Image search: HTTP ${res.status}`);
       const data = await res.json();
       const items: any[] = data.results || [];
 
@@ -116,31 +116,30 @@ export class PinterestService {
 
   public async resolveUrl(url: string): Promise<{ success: boolean; url?: string; type?: 'image' | 'video'; error?: string }> {
     const trimmed = url.trim();
-    if (!trimmed) return { success: false, error: 'Empty URL' };
-
-    if (/\.(jpg|jpeg|png|webp|gif|mp4|webm)(\?.*)?$/i.test(trimmed)) {
-      const origUrl = trimmed.replace(/\/(?:236x|474x|564x|736x|1200x)\//, '/originals/');
-      const isVideo = /\.(mp4|webm)(\?.*)?$/i.test(origUrl);
-      return { success: true, url: origUrl, type: isVideo ? 'video' : 'image' };
+    let target: URL;
+    try { target = new URL(trimmed); }
+    catch { return { success: false, error: 'Invalid Pinterest URL' }; }
+    if (target.protocol !== 'https:' || target.port || target.username || target.password ||
+        !/(^|\.)(pinterest\.com|pin\.it|pinimg\.com)$/.test(target.hostname)) {
+      return { success: false, error: 'Invalid Pinterest URL' };
     }
 
-    if (window.electronAPI?.resolvePinterestUrl) {
-      try {
-        const result = await window.electronAPI.resolvePinterestUrl(trimmed);
-        if (result && result.success) return result;
-      } catch (err) {
-        console.warn('Native Pinterest URL resolve failed, trying direct fetch:', err);
-      }
+    if (window.electronAPI?.resolvePinterestUrl) return window.electronAPI.resolvePinterestUrl(trimmed);
+    if (/\.(jpg|jpeg|png|webp|gif|mp4|webm)$/i.test(target.pathname) && /(^|\.)pinimg\.com$/.test(target.hostname)) {
+      return { success: true, url: target.href, type: /\.(mp4|webm)$/i.test(target.pathname) ? 'video' : 'image' };
     }
 
     try {
       const res = await fetch(trimmed, {
+        signal: AbortSignal.timeout(8000),
+        credentials: 'omit',
+        redirect: 'error',
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         },
-        redirect: 'follow',
       });
+      if (!res.ok) throw new Error(`Pinterest: HTTP ${res.status}`);
       const html = await res.text();
 
       const mp4Matches = [...html.matchAll(/https:\/\/(?:v1\.pinimg\.com|v\.pinimg\.com)[^"'<>\s]+\.mp4/g)].map((m) => m[0]);

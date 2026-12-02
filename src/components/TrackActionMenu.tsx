@@ -102,8 +102,9 @@ export const TrackActionMenu: React.FC<TrackActionMenuProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              const next = soundcloudApi.toggleRepost(track);
+            onClick={async () => {
+              const next = await soundcloudApi.toggleRepost(track).catch(() => undefined);
+              if (next === undefined) return;
               setReposted(next);
               setOpen(false);
               notify(next ? `Репост: ${track.title}` : `Репост удалён: ${track.title}`);

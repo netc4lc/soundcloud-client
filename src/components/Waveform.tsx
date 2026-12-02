@@ -38,6 +38,7 @@ export default function Waveform({
 
   useEffect(() => {
     let isMounted = true;
+    setBars(initialBars?.length ? initialBars : genWaveform(trackId || 42));
     if (waveformUrl) {
       soundcloudApi.fetchWaveformData(waveformUrl).then((loadedBars) => {
         if (isMounted && loadedBars.length > 0) {

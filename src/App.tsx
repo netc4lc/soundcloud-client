@@ -25,7 +25,7 @@ import { authService } from '@/services/auth';
 import { themeService, CustomBackground } from '@/services/theme';
 import { queueService } from '@/services/queue';
 import { lyricsService } from '@/services/lyrics';
-import { useI18n } from '@/services/i18n';
+import { i18n, useI18n } from '@/services/i18n';
 import { useDiscordPresence } from '@/hooks/useDiscordPresence';
 import { CheckCircle2, Info, AlertCircle } from 'lucide-react';
 
@@ -71,7 +71,9 @@ function AppContent() {
     type: 'info' | 'success' | 'warning' | 'error' = 'info'
   ) => {
     const id = `${Date.now()}_${Math.random()}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => prev.some((toast) => toast.message === message && toast.type === type)
+      ? prev
+      : [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
@@ -86,10 +88,11 @@ function AppContent() {
       if (!authService.isAuthenticated()) {
         setIsLoginModalOpen(true);
       } else {
+        const token = authService.getOAuthToken();
         const validation = await soundcloudApi.validateCurrentSession();
-        if (!active) return;
+        if (!active || token !== authService.getOAuthToken()) return;
         if (validation.unauthorized) {
-          authService.clearSession();
+          void authService.clearSession().catch(() => {});
           setIsLoginModalOpen(true);
         } else if (validation.user) {
           setCurrentUser(validation.user);
@@ -135,20 +138,21 @@ function AppContent() {
     if (!currentTrack) {
       return;
     }
-    let isCurrent = true;
+    const request = new AbortController();
     lyricsService
       .fetchLyrics(
         currentTrack.title,
         currentTrack.artist,
         currentTrack.id,
         currentTrack.description,
-        currentTrack.duration
+        currentTrack.duration,
+        request.signal
       )
       .then((data) => {
-        if (isCurrent) setCurrentLyricsData(data);
+        if (!request.signal.aborted) setCurrentLyricsData(data);
       });
     return () => {
-      isCurrent = false;
+      request.abort();
     };
   }, [currentTrack?.id]);
 
@@ -326,7 +330,7 @@ function AppContent() {
         setVolume(nextVol);
       } else if (e.code === 'KeyL' && currentTrack) {
         e.preventDefault();
-        soundcloudApi.toggleLocalLike(currentTrack.id);
+        void soundcloudApi.toggleLocalLike(currentTrack.id).catch(() => {});
       } else if (e.code === 'KeyK' && currentTrack) {
         e.preventDefault();
         setIsLyricsOpen((prev: boolean) => !prev);
@@ -533,8 +537,9 @@ function AppContent() {
       );
     });
 
-    const unsubNetworkErr = soundcloudApi.subscribeNetworkErrors((msg) => {
-      addToast(`Проблема с сетью: ${msg}`, 'warning');
+    const unsubNetworkErr = soundcloudApi.subscribeNetworkErrors((msg, status) => {
+      const message = status === 429 ? i18n.t('soundCloudRateLimited') : `${i18n.t('networkError')}: ${msg}`;
+      addToast(message, 'warning');
     });
 
     return () => {
@@ -551,7 +556,7 @@ function AppContent() {
       try {
         const qState = queueService.getState();
         const itemsToSave = qState.items.slice(0, 50).map((tr) => {
-          const { streamUrl: _drop, ...rest } = tr as any;
+          const { streamUrl: _stream, track_authorization: _authorization, media: _media, ...rest } = tr;
           return rest;
         });
         localStorage.setItem(
@@ -578,7 +583,7 @@ function AppContent() {
 
   useEffect(() => {
     if (currentTrack) {
-      soundcloudApi.getTrackComments(currentTrack.id).then((cList) => {
+      soundcloudApi.getTrackComments(currentTrack.id).catch(() => []).then((cList) => {
         setCurrentTrackComments(cList);
       });
     } else {
@@ -664,8 +669,9 @@ function AppContent() {
     navigate(`/playlist/${p.id}`, { state: { playlist: p } });
   };
 
-  const handleLikeToggle = (id: number) => {
-    const isNowLiked = soundcloudApi.toggleLocalLike(id);
+  const handleLikeToggle = async (id: number) => {
+    const isNowLiked = await soundcloudApi.toggleLocalLike(id).catch(() => undefined);
+    if (isNowLiked === undefined) return;
     const track = soundcloudApi.getTrack(id);
     const title = track ? track.title : 'Track';
     addToast(isNowLiked ? `${t('trackLiked')}: ${title}` : `${t('trackUnliked')}: ${title}`, 'success');
@@ -700,8 +706,13 @@ function AppContent() {
   const handleDownloadAll = async () => {
     setIsDownloadingAll(true);
     addToast(`Preparing ${tracks.length} tracks to download...`, 'info');
-    await downloaderService.downloadPlaylist(tracks);
-    setIsDownloadingAll(false);
+    try {
+      await downloaderService.downloadPlaylist(tracks);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : 'Download failed', 'error');
+    } finally {
+      setIsDownloadingAll(false);
+    }
   };
 
   const handleSeek = (seekProgress: number) => {

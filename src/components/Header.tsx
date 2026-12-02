@@ -1,3 +1,4 @@
+import { soundcloudApi } from '@/services/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
@@ -161,7 +162,7 @@ export default function Header({
   const handleQuickSync = async () => {
     setIsSyncing(true);
     try {
-      const res = await authService.syncSessionFromCookies();
+      const res = await soundcloudApi.syncSessionFromCookies();
       if (res.success) {
         window.location.reload();
       } else {

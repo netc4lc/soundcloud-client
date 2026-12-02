@@ -1,10 +1,25 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { app, ipcMain } = require('electron');
 
 function canAutoUpdate() {
   if (!app.isPackaged || !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return false;
   if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_FILE;
+  if (process.platform === 'darwin') {
+    const bundle = path.resolve(process.resourcesPath, '../..');
+    try {
+      // Ad-hoc signed apps have no Developer ID team and cannot use Squirrel updates.
+      const verified = spawnSync('/usr/bin/codesign', ['--verify', bundle], { timeout: 4000, encoding: 'utf8' });
+      if (verified.status !== 0) return false;
+      const signature = spawnSync('/usr/bin/codesign', ['--display', '--verbose=4', bundle], { timeout: 4000, encoding: 'utf8' });
+      return signature.status === 0 &&
+        /^Authority=Developer ID Application:/m.test(signature.stderr) &&
+        /^TeamIdentifier=[A-Z0-9]{10}$/m.test(signature.stderr);
+    } catch {
+      return false;
+    }
+  }
   if (process.platform !== 'linux' || !process.env.APPIMAGE || process.env.SNAP) return false;
   try {
     fs.accessSync(path.dirname(process.env.APPIMAGE), fs.constants.W_OK);

@@ -113,9 +113,10 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
     };
   }, [query]);
 
-  const handleToggleFollow = () => {
+  const handleToggleFollow = async () => {
     if (!artist) return;
-    const next = soundcloudApi.toggleFollowArtist(artist);
+    const next = await soundcloudApi.toggleFollowArtist(artist).catch(() => undefined);
+    if (next === undefined) return;
     setIsFollowing(next);
   };
 

@@ -4,7 +4,7 @@ Desktop client for SoundCloud built with Electron, React, TypeScript, and Vite.
 
 ## Installation from Source
 
-Requires [Node.js](https://nodejs.org/) (v20+) and Git.
+Requires [Node.js](https://nodejs.org/) (v22.12+) and Git.
 
 ```bash
 git clone https://github.com/netc4lc/soundcloud-client.git
@@ -39,37 +39,48 @@ command before building.
 npm run discord:configure -- YOUR_APPLICATION_ID
 ```
 
-## Building Binaries
+## Desktop Packages
+
+| Platform | Architectures | Packages |
+| --- | --- | --- |
+| Windows | x64 and ARM64 | One NSIS installer for both architectures and one Portable executable per architecture |
+| macOS | Intel and Apple Silicon | Universal DMG and ZIP |
+| Linux | x86-64 and ARM64 | AppImage and Debian package for each architecture |
+
+Use the commands on the corresponding operating system to build release packages. The
+macOS universal binary and packaging tools require macOS. Output goes to `release/`.
 
 ```bash
-# Linux (AppImage, deb)
-npm run dist:linux
-
-# Windows (NSIS installer, portable)
-npm run dist
-
-# macOS (dmg, zip)
+npm run dist:win
 npm run dist:mac
+npm run dist:linux
 ```
 
-Compiled binaries are placed in `release/`. On Linux, run the AppImage with:
+`npm run dist` builds the configured targets for the current platform. Pick the package
+that matches your CPU when there is a separate file for each architecture. On Linux,
+mark the AppImage executable before launching it. The Debian package can be installed
+with `apt install ./<package>.deb`. The floating player uses the compositor's window
+dragging on Wayland, where apps cannot position their own windows.
 
-```bash
-chmod +x release/SoundCloud-Desktop-1.0.9-x86_64.AppImage
-./release/SoundCloud-Desktop-1.0.9-x86_64.AppImage
-```
+Prebuilt packages are available on the [GitHub Releases page](https://github.com/netc4lc/soundcloud-client/releases).
 
-## Releases
+## Updates and Signing
 
-Prebuilt packages for Windows, macOS, and Linux are available on the [Releases](https://github.com/netc4lc/soundcloud-client/releases) page.
+Installed Windows builds and AppImages in writable directories check for updates in
+**Settings → Updates**. macOS auto-updates require an app signed with a Developer ID
+Application certificate. The ZIP is used by the updater, and the DMG is for installation.
+Use the release page for Windows Portable, unsigned macOS builds, and Debian packages.
 
-## Updates
+For signed CI builds, configure the GitHub Actions secrets `MAC_CSC_LINK`,
+`MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`.
+Windows signing uses `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. Builds without a signing
+identity may show SmartScreen or Gatekeeper prompts.
 
-Starting with 1.0.8, the Windows Setup installer (NSIS) and a running Linux AppImage
-in a writable directory check GitHub Releases and download updates automatically.
-Open **Settings → Updates** to check immediately or restart into a downloaded update.
-Downloaded updates also install when you quit the app.
+## Release Verification
 
-Windows Portable, the unsigned macOS packages, the Debian package, and unpacked
-builds can be updated from the release page. Install 1.0.8 once to enable automatic
-updates on supported formats.
+`npm run test:network` runs the network and platform regression tests.
+`npm run test:desktop` starts the locally built package and checks the renderer, player
+overlay, network settings, update status, and downloads folder through Electron.
+The release workflow runs the desktop smoke test on x64 and ARM64 for Windows and
+Linux, and on Intel and Apple Silicon for macOS. Publishing is limited to version tags
+after the build and smoke checks pass.

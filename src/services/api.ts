@@ -1,7 +1,21 @@
 import { Track, Playlist, UserProfile, Comment, MixedSection, MixedSectionItem, StreamFeedItem, PaginatedResult } from '@/types';
 import { authService } from './auth';
+import { fetchPublicJson } from './network';
 
 const API_BASE = 'https://api-v2.soundcloud.com';
+const API_ORIGIN = new URL(API_BASE).origin;
+const isTrustedApiUrl = (url: URL) =>
+  url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+  (url.origin === API_ORIGIN || /^api(?:-[a-z0-9]+)?\.soundcloud\.com$/.test(url.hostname));
+
+export class ApiError extends Error {
+  constructor(public readonly status: number, public readonly retryAfter?: string | null) {
+    super(`SoundCloud: HTTP ${status}`);
+  }
+}
+
+const RATE_LIMIT_STATUS = 429;
+const DEFAULT_RATE_LIMIT_DELAY_MS = 30_000;
 const LOCAL_LIKES_KEY = 'sc_local_likes';
 const LOCAL_REPOSTS_KEY = 'sc_local_reposts';
 const LOCAL_FOLLOWS_KEY = 'sc_local_follows';
@@ -16,15 +30,33 @@ export interface StreamCandidate {
   snipped: boolean;
 }
 
+interface StreamCandidateResult {
+  candidate: StreamCandidate | null;
+  nextOffset: number;
+  total: number;
+  rateLimited?: boolean;
+}
+
 export class SoundCloudApi {
   private static instance: SoundCloudApi;
   private trackRegistry: Map<number, Track> = new Map();
   private streamUrlCache: Map<number, { url: string; candidates: StreamCandidate[]; ts: number }> = new Map();
   private likeListeners: Set<(trackId: number, isLiked: boolean) => void> = new Set();
-  private networkErrorListeners: Set<(err: string) => void> = new Set();
+  private networkErrorListeners: Set<(err: string, status?: number) => void> = new Set();
+  private rateLimitUntilByOrigin = new Map<string, number>();
   private responseCache: Map<string, { data: any; expiresAt: number }> = new Map();
 
+  private accountToken = authService.getOAuthToken();
+  private cacheGeneration = 0;
+  private mutationTasks = new Map<string, Promise<unknown>>();
+
   private constructor() {
+    authService.subscribe(({ oauthToken }) => {
+      if (oauthToken === this.accountToken) return;
+      this.accountToken = oauthToken;
+      this.invalidateNetworkCaches();
+      this.trackRegistry.clear();
+    });
     if (typeof window !== 'undefined' && window.electronAPI?.onNetworkStatusChanged) {
       window.electronAPI.onNetworkStatusChanged(() => {
         this.invalidateNetworkCaches();
@@ -33,23 +65,47 @@ export class SoundCloudApi {
   }
 
   public invalidateNetworkCaches(): void {
+    this.cacheGeneration++;
+    this.responseCache.clear();
     this.streamUrlCache.clear();
     for (const track of this.trackRegistry.values()) {
       delete (track as any).streamUrl;
     }
   }
 
-  public subscribeNetworkErrors(listener: (err: string) => void): () => void {
+  public subscribeNetworkErrors(listener: (err: string, status?: number) => void): () => void {
     this.networkErrorListeners.add(listener);
     return () => this.networkErrorListeners.delete(listener);
   }
 
-  private notifyNetworkError(msg: string): void {
+  private notifyNetworkError(msg: string, status?: number): void {
     for (const listener of this.networkErrorListeners) {
       try {
-        listener(msg);
+        listener(msg, status);
       } catch {}
     }
+  }
+
+  private recordRateLimit(origin: string, response: Response): Response {
+    const retryAfter = response.headers.get('Retry-After')?.trim();
+    const now = Date.now();
+    let retryAt = now + DEFAULT_RATE_LIMIT_DELAY_MS;
+    if (retryAfter) {
+      const parsed = /^\d+$/.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+      if (Number.isFinite(parsed)) retryAt = Math.max(now, parsed);
+    }
+    this.rateLimitUntilByOrigin.set(origin, Math.max(this.rateLimitUntilByOrigin.get(origin) ?? 0, retryAt));
+    this.notifyNetworkError(`HTTP ${RATE_LIMIT_STATUS}`, RATE_LIMIT_STATUS);
+    return response;
+  }
+
+  private getRateLimitResponse(origin: string): Response | null {
+    const retryAt = this.rateLimitUntilByOrigin.get(origin);
+    if (retryAt !== undefined && Date.now() < retryAt) {
+      return new Response(null, { status: RATE_LIMIT_STATUS, headers: { 'Retry-After': String(Math.ceil((retryAt - Date.now()) / 1000)) } });
+    }
+    this.rateLimitUntilByOrigin.delete(origin);
+    return null;
   }
 
   private getCachedData<T>(key: string): T | null {
@@ -63,98 +119,167 @@ export class SoundCloudApi {
   }
 
   private setCachedData<T>(key: string, data: T, ttlMs: number = 300000): void {
+    for (const [cachedKey, entry] of this.responseCache) {
+      if (entry.expiresAt <= Date.now()) this.responseCache.delete(cachedKey);
+    }
+    if (this.responseCache.size >= 256) {
+      const oldest = this.responseCache.keys().next().value;
+      if (oldest !== undefined) this.responseCache.delete(oldest);
+    }
     this.responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
   }
 
-  private async fetchViaMainBridge(url: string, init?: RequestInit): Promise<Response | null> {
-    if (typeof window === 'undefined' || !window.electronAPI?.apiFetch) return null;
+  private async fetchViaMainBridge(url: string, init: RequestInit, headers: Headers): Promise<Response> {
+    const bridge = window.electronAPI!;
+    const requestId = crypto.randomUUID();
+    const abort = () => { void bridge.abortApiFetch?.(requestId).catch(() => {}); };
+    init.signal?.addEventListener('abort', abort, { once: true });
+    const res = await bridge.apiFetch!({
+      requestId,
+      url,
+      method: init.method || 'GET',
+      headers: Object.fromEntries(headers.entries()),
+      body: typeof init.body === 'string' ? init.body : undefined,
+      timeoutMs: 10000,
+    }).finally(() => init.signal?.removeEventListener('abort', abort));
+    init.signal?.throwIfAborted();
+    if (res.status === 0) throw new Error(res.error || 'SoundCloud network request failed');
+    const responseHeaders = new Headers();
+    if (res.retryAfter) responseHeaders.set('Retry-After', res.retryAfter);
+    const body = [204, 205, 304].includes(res.status) || init.method === 'HEAD' ? null : res.body;
+    return new Response(body, { status: res.status, headers: responseHeaders });
+  }
+
+  private async fetchWithRetry(url: string, init: RequestInit = {}, attempts = 2, refreshClientId = true): Promise<Response> {
+    const target = new URL(url);
+    if (!isTrustedApiUrl(target)) throw new Error('Untrusted SoundCloud API URL');
+    const account = authService.getOAuthToken();
+    const headers = new Headers(this.getHeaders());
+    new Headers(init.headers).forEach((value, name) => headers.set(name, value));
+    const readOnly = !init.method || ['GET', 'HEAD'].includes(init.method.toUpperCase());
+    const maxAttempts = readOnly ? attempts : 1;
+    const suppliedClientId = target.searchParams.get('client_id');
+    let refreshedClientId = false;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      init.signal?.throwIfAborted();
+      if (account !== authService.getOAuthToken()) throw new DOMException('Account changed', 'AbortError');
+      const blocked = this.getRateLimitResponse(target.origin);
+      if (blocked) return blocked;
+
+      try {
+        let response: Response;
+        if (typeof window !== 'undefined' && window.electronAPI?.apiFetch) {
+          response = await this.fetchViaMainBridge(target.href, init, headers);
+        } else {
+          const timeout = AbortSignal.timeout(10000);
+          const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+          const streamed = await fetch(target.href, { ...init, signal, headers, redirect: 'error' });
+          const body = [204, 205, 304].includes(streamed.status) || init.method === 'HEAD' ? null : await streamed.text();
+          response = new Response(body, { status: streamed.status, headers: streamed.headers });
+        }
+        init.signal?.throwIfAborted();
+        if (account !== authService.getOAuthToken()) throw new DOMException('Account changed', 'AbortError');
+        if (response.status === RATE_LIMIT_STATUS) return this.recordRateLimit(target.origin, response);
+        if (response.status === 401 && refreshClientId && !refreshedClientId && suppliedClientId) {
+          refreshedClientId = true;
+          const current = authService.getClientId();
+          const fresh = current !== suppliedClientId ? current : await authService.refreshClientId(true);
+          if (fresh !== suppliedClientId) {
+            target.searchParams.set('client_id', fresh);
+            attempt--;
+            continue;
+          }
+        }
+        if (response.status < 500 || attempt + 1 >= maxAttempts) return response;
+      } catch (error) {
+        if (init.signal?.aborted || account !== authService.getOAuthToken()) throw error;
+        lastError = error;
+        if (attempt + 1 >= maxAttempts) break;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+
+    const message = lastError instanceof Error ? lastError.message : 'SoundCloud network request failed';
+    this.notifyNetworkError(message);
+    throw lastError instanceof Error ? lastError : new Error(message);
+  }
+
+  private requireOk(response: Response): Response {
+    if (!response.ok) throw new ApiError(response.status, response.headers.get('Retry-After'));
+    return response;
+  }
+
+  private pageUrl(cursor: string, fallback: string): string {
+    const url = new URL(cursor, fallback);
+    if (!isTrustedApiUrl(url) || url.pathname !== new URL(fallback).pathname) {
+      throw new Error('Invalid SoundCloud pagination cursor');
+    }
+    url.searchParams.set('client_id', authService.getClientId());
+    return url.href;
+  }
+
+  private nextPage(data: any, current: string): string | undefined {
+    if (typeof data?.next_href !== 'string' || !data.next_href) return undefined;
+    const next = this.pageUrl(data.next_href, current);
+    return next === current ? undefined : next;
+  }
+
+  private async readPages(url: string): Promise<any[]> {
+    const items: any[] = [];
+    const visited = new Set<string>();
+    let next: string | undefined = url;
+    while (next && !visited.has(next) && visited.size < 40) {
+      visited.add(next);
+      const response = this.requireOk(await this.fetchWithRetry(next));
+      const data = await response.json();
+      items.push(...(Array.isArray(data) ? data : Array.isArray(data.collection) ? data.collection : []));
+      next = this.nextPage(data, next);
+    }
+    return items;
+  }
+
+  private async mutate(path: string, method: string, body?: object): Promise<Response> {
     try {
-      const headers = { ...this.getHeaders(), ...((init?.headers as Record<string, string>) || {}) };
-      const res = await window.electronAPI.apiFetch({
-        url,
-        method: init?.method || 'GET',
-        headers,
-        body: typeof init?.body === 'string' ? init.body : undefined,
-        timeoutMs: 6500,
-      });
-      if (res.status === 0) return null;
-      return new Response(res.body, {
-        status: res.status,
-        statusText: res.statusText,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } catch {
-      return null;
+      return this.requireOk(await this.fetchWithRetry(this.buildUrl(path), {
+        method,
+        ...(body && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
+      }));
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === RATE_LIMIT_STATUS)) {
+        this.notifyNetworkError(error instanceof Error ? error.message : 'Could not update SoundCloud');
+      }
+      throw error;
     }
   }
 
-  private async fetchWithRetry(url: string, init?: RequestInit, retries: number = 2, refreshClientId = true): Promise<Response> {
-    let lastError: any = null;
-    let currentUrl = url;
-    let refreshedClientId = false;
+  private queueMutation<T>(key: string, action: () => Promise<T>): Promise<T> {
+    const token = authService.getOAuthToken();
+    const previous = this.mutationTasks.get(key);
+    const pending = (previous ?? Promise.resolve()).catch(() => {}).then(() => {
+      if (token !== authService.getOAuthToken()) throw new DOMException('Account changed', 'AbortError');
+      return action();
+    });
+    this.mutationTasks.set(key, pending);
+    return pending.finally(() => {
+      if (this.mutationTasks.get(key) === pending) this.mutationTasks.delete(key);
+    });
+  }
 
-    for (let attempt = 0; attempt < retries; attempt++) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 6000);
-        let res: Response;
-        try {
-          res = await fetch(currentUrl, {
-            ...init,
-            signal: controller.signal,
-            headers: { ...this.getHeaders(), ...((init?.headers as Record<string, string>) || {}) },
-          });
-        } finally {
-          clearTimeout(timeoutId);
-        }
-
-        if (res.status === 401 && refreshClientId && !refreshedClientId) {
-          refreshedClientId = true;
-          await authService.refreshClientId(true);
-          try {
-            const newUrl = new URL(currentUrl);
-            newUrl.searchParams.set('client_id', authService.getClientId());
-            currentUrl = newUrl.toString();
-            attempt--;
-            continue;
-          } catch {}
-        }
-
-        if (res.ok || res.status === 404 || res.status === 401 || res.status === 403) {
-          return res;
-        }
-        lastError = new Error(`HTTP ${res.status}`);
-      } catch (err: any) {
-        lastError = err;
-
-        const bridgeRes = await this.fetchViaMainBridge(currentUrl, init);
-        if (bridgeRes) {
-          if (bridgeRes.status === 401 && refreshClientId && !refreshedClientId) {
-            refreshedClientId = true;
-            await authService.refreshClientId(true);
-            try {
-              const newUrl = new URL(currentUrl);
-              newUrl.searchParams.set('client_id', authService.getClientId());
-              currentUrl = newUrl.toString();
-              attempt--;
-              continue;
-            } catch {}
-          }
-          return bridgeRes;
-        }
+  private accountStorageKey(key: string): string {
+    const user = authService.getSession().user;
+    if (!user?.id) return key;
+    const scoped = `${key}:user:${user.id}`;
+    try {
+      const legacy = localStorage.getItem(key);
+      if (legacy !== null && localStorage.getItem(scoped) === null) {
+        localStorage.setItem(scoped, legacy);
+        localStorage.removeItem(key);
       }
-
-      if (attempt < retries - 1) {
-        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
-      }
-    }
-
-    if (typeof window !== 'undefined' && window.electronAPI?.refreshNetworkRoute) {
-      window.electronAPI.refreshNetworkRoute().catch(() => {});
-    }
-    const errMsg = lastError?.message || 'Network request failed';
-    this.notifyNetworkError(errMsg);
-    throw lastError || new Error(errMsg);
+    } catch {}
+    return scoped;
   }
 
   private daysAgo(date?: string): number {
@@ -245,6 +370,7 @@ export class SoundCloudApi {
       const res = await this.fetchWithRetry(this.buildUrl('/me'));
       if (res.status === 401 || !res.ok) return null;
       const data = await res.json();
+      if (!data?.id || typeof data.username !== 'string') throw new Error('Invalid SoundCloud profile');
       let user = this.mapUserProfile(data);
       if (!user.header_image_url && user.id) {
         const full = await this.getArtistById(user.id);
@@ -252,6 +378,7 @@ export class SoundCloudApi {
           user = { ...user, ...full, header_image_url: full.header_image_url || user.header_image_url };
         }
       }
+      if (token !== authService.getOAuthToken()) return null;
       authService.setUser(user);
       return user;
     } catch {
@@ -274,9 +401,10 @@ export class SoundCloudApi {
         return { valid: false, unauthorized: true, user: null };
       }
       if (!res.ok) {
-        return { valid: true, unauthorized: false, user: null };
+        return { valid: false, unauthorized: false, user: null };
       }
       const data = await res.json();
+      if (!data?.id || typeof data.username !== 'string') throw new Error('Invalid SoundCloud profile');
       let user = this.mapUserProfile(data);
       if (!credentials && !user.header_image_url && user.id) {
         const full = await this.getArtistById(user.id);
@@ -284,9 +412,29 @@ export class SoundCloudApi {
           user = { ...user, ...full, header_image_url: full.header_image_url || user.header_image_url };
         }
       }
+      if (!credentials && token !== authService.getOAuthToken()) return { valid: false, unauthorized: false, user: null };
       return { valid: true, unauthorized: false, user };
     } catch {
-      return { valid: true, unauthorized: false, user: null };
+      return { valid: false, unauthorized: false, user: null };
+    }
+  }
+
+  public async syncSessionFromCookies(): Promise<{ success: boolean; error?: string }> {
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI;
+    if (!bridge?.syncSession) return { success: false, error: 'Desktop session integration is unavailable' };
+    try {
+      const res = await bridge.syncSession();
+      if (!res.success || !res.token) return { success: false, error: res.error };
+      const validation = await this.validateCurrentSession({ token: res.token, clientId: res.clientId || '' });
+      if (!validation.user) return {
+        success: false,
+        error: validation.unauthorized ? 'Invalid SoundCloud session' : 'Could not verify SoundCloud session',
+      };
+      authService.setSession(res.token, res.clientId, validation.user);
+      await authService.whenStored();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Could not sync SoundCloud session' };
     }
   }
 
@@ -324,7 +472,8 @@ export class SoundCloudApi {
     track: Track,
     startOffset: number = 0,
     forceRefresh: boolean = false
-  ): Promise<{ candidate: StreamCandidate | null; nextOffset: number; total: number }> {
+  ): Promise<StreamCandidateResult> {
+    const generation = this.cacheGeneration;
     if (forceRefresh) {
       this.streamUrlCache.delete(track.id);
       delete (track as any).streamUrl;
@@ -344,8 +493,12 @@ export class SoundCloudApi {
     if (!transcodings || transcodings.length === 0 || (forceRefresh && startOffset === 0)) {
       try {
         const trackRes = await this.fetchWithRetry(this.buildUrl(`/tracks/${track.id}`));
+        if (trackRes.status === RATE_LIMIT_STATUS) {
+          return { candidate: null, nextOffset: startOffset, total: transcodings?.length ?? 0, rateLimited: true };
+        }
         if (trackRes.ok) {
           const trackData = await trackRes.json();
+          if (generation !== this.cacheGeneration) return { candidate: null, nextOffset: startOffset, total: 0 };
           if (trackData.media?.transcodings?.length) {
             transcodings = trackData.media.transcodings;
             track.media = trackData.media;
@@ -376,10 +529,15 @@ export class SoundCloudApi {
         }
 
         const res = await this.fetchWithRetry(url.toString(), undefined, 1);
+        if (res.status === RATE_LIMIT_STATUS) {
+          return { candidate: null, nextOffset: i, total: ordered.length, rateLimited: true };
+        }
         if (!res.ok) continue;
 
         const data = await res.json();
-        const streamUrl = data.url || null;
+        if (generation !== this.cacheGeneration) return { candidate: null, nextOffset: i, total: ordered.length };
+        const streamUrl = typeof data?.url === 'string' ? data.url : null;
+        if (streamUrl && !/^https:\/\//i.test(streamUrl)) continue;
         if (streamUrl) {
           const candidate: StreamCandidate = {
             url: streamUrl,
@@ -477,7 +635,7 @@ export class SoundCloudApi {
   }
 
   public async getTrending(limit: number = 50): Promise<Track[]> {
-    return this.getTopCharts();
+    return (await this.getTopCharts()).slice(0, limit);
   }
 
   public async getRelatedTracks(trackId: number, limit: number = 20): Promise<Track[]> {
@@ -511,6 +669,7 @@ export class SoundCloudApi {
   }
 
   public async getMixedSections(forceRefresh: boolean = false): Promise<MixedSection[]> {
+    const generation = this.cacheGeneration;
     const cacheKey = 'mixed_selections_v3';
     if (!forceRefresh) {
       const cached = this.getCachedData<MixedSection[]>(cacheKey);
@@ -523,7 +682,7 @@ export class SoundCloudApi {
         this.getUserPlayHistory().catch(() => [] as Track[]),
       ]);
 
-      if (!res.ok) return [];
+      if (!res.ok || generation !== this.cacheGeneration) return [];
       const data = await res.json();
       const collection = data.collection || [];
       const sections: MixedSection[] = [];
@@ -639,9 +798,9 @@ export class SoundCloudApi {
       }
 
       if (sections.length > 0) {
-        this.setCachedData(cacheKey, sections, 120000);
+        if (generation === this.cacheGeneration) this.setCachedData(cacheKey, sections, 120000);
       }
-      return sections;
+      return generation === this.cacheGeneration ? sections : [];
     } catch {
       return [];
     }
@@ -713,10 +872,7 @@ export class SoundCloudApi {
 
   public async getUserPlayHistory(): Promise<Track[]> {
     try {
-      const res = await this.fetchWithRetry(this.buildUrl('/me/play-history/tracks', { limit: 40 }));
-      if (!res.ok) return [];
-      const data = await res.json();
-      const collection = data.collection || [];
+      const collection = await this.readPages(this.buildUrl('/me/play-history/tracks', { limit: 50 }));
       const localLikes = this.getLocalLikes();
       const likedSet = new Set(localLikes.map((t) => t.id));
 
@@ -742,13 +898,8 @@ export class SoundCloudApi {
     if (!userId) return localLikes;
 
     try {
-      const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}/likes`, { limit: 50 }));
-      let remoteLikes: Track[] = [];
-      if (res.ok) {
-        const data = await res.json();
-        const collection = data.collection || [];
-        remoteLikes = collection.map((item: any) => this.mapRawTrack(item.track || item));
-      }
+      const collection = await this.readPages(this.buildUrl(`/users/${userId}/likes`, { limit: 50 }));
+      const remoteLikes = collection.filter((item) => item?.track?.id || item?.kind === 'track').map((item) => this.mapRawTrack(item.track || item));
 
       const mergedMap = new Map<number, Track>();
       for (const t of localLikes) {
@@ -772,7 +923,7 @@ export class SoundCloudApi {
 
   public getLocalLikes(): Track[] {
     try {
-      const saved = localStorage.getItem(LOCAL_LIKES_KEY);
+      const saved = localStorage.getItem(this.accountStorageKey(LOCAL_LIKES_KEY));
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -780,96 +931,59 @@ export class SoundCloudApi {
   }
 
   public isTrackLiked(trackId: number): boolean {
-    const likes = this.getLocalLikes();
-    return likes.some((t) => t.id === trackId);
+    return Boolean(this.trackRegistry.get(trackId)?.liked) || this.getLocalLikes().some((track) => track.id === trackId);
   }
 
-  public toggleLocalLike(trackOrId: Track | number): boolean {
-    let track: Track | undefined;
-    if (typeof trackOrId === 'number') {
-      track = this.trackRegistry.get(trackOrId);
-    } else {
-      track = trackOrId;
-      this.registerTrack(track);
-    }
-
+  public async toggleLocalLike(trackOrId: Track | number): Promise<boolean> {
+    const track = typeof trackOrId === 'number' ? this.trackRegistry.get(trackOrId) : trackOrId;
     if (!track) return false;
-
-    const likes = this.getLocalLikes();
-    const idx = likes.findIndex((t) => t.id === track!.id);
-    let isNowLiked = false;
-
-    if (idx >= 0) {
-      likes.splice(idx, 1);
-      isNowLiked = false;
-    } else {
-      likes.unshift({ ...track, liked: true });
-      isNowLiked = true;
-    }
-
-    track.liked = isNowLiked;
-    this.registerTrack(track);
-    localStorage.setItem(LOCAL_LIKES_KEY, JSON.stringify(likes));
-    this.notifyLikes(track.id, isNowLiked);
-
-    const session = authService.getSession();
-    const userId = session.user?.id;
-    if (userId) {
-      const method = isNowLiked ? 'PUT' : 'DELETE';
-      fetch(this.buildUrl(`/users/${userId}/track_likes/${track.id}`), {
-        method,
-        headers: this.getHeaders(),
-      }).catch(() => {});
-    }
-
-    return isNowLiked;
+    return this.queueMutation(`like:${track.id}`, async () => {
+      const isLiked = this.isTrackLiked(track.id);
+      if (authService.isAuthenticated()) {
+        const userId = authService.getSession().user?.id ?? (await this.getCurrentUser())?.id;
+        if (!userId) {
+          const message = 'Could not verify the SoundCloud account';
+          this.notifyNetworkError(message);
+          throw new Error(message);
+        }
+        await this.mutate(`/users/${userId}/track_likes/${track.id}`, isLiked ? 'DELETE' : 'PUT');
+      }
+      const updated = this.getLocalLikes().filter((item) => item.id !== track.id);
+      if (!isLiked) updated.unshift({ ...track, liked: true });
+      localStorage.setItem(this.accountStorageKey(LOCAL_LIKES_KEY), JSON.stringify(updated.map(({ streamUrl, track_authorization, ...item }) => item)));
+      track.liked = !isLiked;
+      this.registerTrack(track);
+      this.notifyLikes(track.id, !isLiked);
+      return !isLiked;
+    });
   }
 
   public async resolvePlaylistTracks(rawTracks: any[]): Promise<Track[]> {
-    if (!rawTracks || rawTracks.length === 0) return [];
-
-    const fullTracks: Track[] = [];
-    const stubIds: number[] = [];
-
+    if (!Array.isArray(rawTracks)) return [];
+    const tracks = new Map<number, Track>();
+    const missing = new Set<number>();
     for (const raw of rawTracks) {
-      if (raw.title && raw.media) {
-        const t = this.mapRawTrack(raw);
-        fullTracks.push(t);
-        this.registerTrack(t);
-      } else if (raw.id) {
-        stubIds.push(raw.id);
+      if (!raw?.id) continue;
+      if (raw.title && raw.media) tracks.set(raw.id, this.mapRawTrack(raw));
+      else missing.add(raw.id);
+    }
+    const ids = [...missing].filter((id) => !tracks.has(id));
+    for (let i = 0; i < ids.length; i += 30) {
+      const response = this.requireOk(await this.fetchWithRetry(this.buildUrl('/tracks', { ids: ids.slice(i, i + 30).join(',') })));
+      const data = await response.json();
+      const collection = Array.isArray(data) ? data : data.collection;
+      for (const raw of Array.isArray(collection) ? collection : []) {
+        if (raw?.id) tracks.set(raw.id, this.mapRawTrack(raw));
       }
     }
-
-    if (stubIds.length > 0) {
-      const chunkSize = 30;
-      for (let i = 0; i < stubIds.length; i += chunkSize) {
-        const slice = stubIds.slice(i, i + chunkSize);
-        try {
-          const res = await this.fetchWithRetry(this.buildUrl('/tracks', { ids: slice.join(',') }));
-          if (res.ok) {
-            const fetched = await res.json();
-            if (Array.isArray(fetched)) {
-              for (const item of fetched) {
-                const t = this.mapRawTrack(item);
-                fullTracks.push(t);
-                this.registerTrack(t);
-              }
-            }
-          }
-        } catch {}
-      }
-    }
-
-    const localLikes = this.getLocalLikes();
-    const likedSet = new Set(localLikes.map((t) => t.id));
-    for (const t of fullTracks) {
-      if (likedSet.has(t.id)) {
-        t.liked = true;
-      }
-    }
-
-    return fullTracks;
+    const liked = new Set(this.getLocalLikes().map((track) => track.id));
+    return rawTracks.flatMap((raw) => {
+      const track = tracks.get(raw?.id);
+      if (!track) return [];
+      if (liked.has(track.id)) track.liked = true;
+      this.registerTrack(track);
+      return [track];
+    });
   }
 
   private normalizeTitleKey(title: string): string {
@@ -881,73 +995,48 @@ export class SoundCloudApi {
   }
 
   public async getUserPlaylists(forceRefresh: boolean = false): Promise<Playlist[]> {
-    let session = authService.getSession();
-    let userId = session.user?.id;
-    if (!userId && authService.isAuthenticated()) {
-      const current = await this.getCurrentUser();
-      userId = current?.id;
-      session = authService.getSession();
-    }
-    const playlists: Playlist[] = [];
-    const seenIds = new Set<string | number>();
-    const seenTitles = new Set<string>();
-
-    for (const cp of this.getCustomPlaylists()) {
-      const norm = this.normalizeTitleKey(cp.title);
-      seenIds.add(cp.id);
-      if (norm) seenTitles.add(norm);
-      playlists.push(cp);
-    }
-
-    if (userId) {
+    const token = authService.getOAuthToken();
+    const user = authService.getSession().user ?? (token ? await this.getCurrentUser() : null);
+    if (token !== authService.getOAuthToken()) return [];
+    const localPlaylists = this.getCustomPlaylists();
+    const localById = new Map(localPlaylists.map((playlist) => [String(playlist.id), playlist]));
+    const playlists = new Map<string, Playlist>(localById);
+    if (user?.id) {
       try {
-        const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}/playlists`, { limit: 30 }));
-        if (res.ok) {
-          const data = await res.json();
-          const collection = data.collection || [];
-          for (const item of collection) {
-            const p = item.playlist || item;
-            if (!p || !p.title) continue;
-            const norm = this.normalizeTitleKey(p.title);
-            if (seenIds.has(p.id) || (norm && seenTitles.has(norm))) continue;
-
-            const resolvedTracks = await this.resolvePlaylistTracks(p.tracks || []);
-            const fallbackArtwork = resolvedTracks.length > 0 ? resolvedTracks[0].artwork : (p.artwork_url || p.user?.avatar_url || '');
-
-            seenIds.add(p.id);
-            if (norm) seenTitles.add(norm);
-
-            playlists.push({
-              id: p.id,
-              title: p.title,
-              artist: p.user?.username || session.user?.username || 'You',
-              artwork: p.artwork_url || fallbackArtwork,
-              updatedDaysAgo: this.daysAgo(p.last_modified || p.created_at),
-              created_at: p.created_at,
-              updated_at: p.last_modified || p.updated_at,
-              tracks: resolvedTracks,
-            });
-          }
+        const collection = await this.readPages(this.buildUrl(`/users/${user.id}/playlists`, { limit: 50 }));
+        for (const item of collection) {
+          const raw = item?.playlist ?? item;
+          if (!raw?.id || !raw.title) continue;
+          const local = localById.get(String(raw.id));
+          // Fetch full playlist tracks when opening the playlist instead of expanding an entire library.
+          const tracks = Array.isArray(raw.tracks)
+            ? raw.tracks.filter((track: any) => track?.id && track.title).map((track: any) => this.mapRawTrack(track))
+            : local?.tracks ?? [];
+          playlists.set(String(raw.id), {
+            id: raw.id,
+            title: raw.title,
+            artist: raw.user?.username || user.username,
+            artwork: raw.artwork_url || tracks[0]?.artwork || raw.user?.avatar_url || '',
+            updatedDaysAgo: this.daysAgo(raw.last_modified || raw.created_at),
+            created_at: raw.created_at,
+            updated_at: raw.last_modified || raw.updated_at,
+            tracks,
+          });
         }
       } catch {}
     }
-
+    if (token !== authService.getOAuthToken()) return [];
     const featured = await this.getFeaturedPlaylists(forceRefresh);
-    for (const f of featured) {
-      const norm = this.normalizeTitleKey(f.title);
-      if (!seenIds.has(f.id) && (!norm || !seenTitles.has(norm))) {
-        seenIds.add(f.id);
-        if (norm) seenTitles.add(norm);
-        playlists.push(f);
-      }
+    if (token !== authService.getOAuthToken()) return [];
+    for (const playlist of featured) {
+      if (!playlists.has(String(playlist.id))) playlists.set(String(playlist.id), playlist);
     }
-
-    return playlists;
+    return [...playlists.values()];
   }
 
   public async getPlaylistDetails(playlistId: number | string): Promise<Playlist | null> {
     const custom = this.getCustomPlaylists().find((p) => String(p.id) === String(playlistId));
-    if (custom) return custom;
+    if (custom && String(custom.id).startsWith('custom-')) return custom;
     try {
       const res = await this.fetchWithRetry(this.buildUrl(`/playlists/${playlistId}`));
       if (!res.ok) return null;
@@ -1346,91 +1435,40 @@ export class SoundCloudApi {
     return [];
   }
 
+  private mapComment(raw: any): Comment {
+    return {
+      id: raw.id,
+      body: raw.body,
+      timestamp: raw.timestamp,
+      created_at: raw.created_at,
+      user: {
+        id: raw.user?.id,
+        username: raw.user?.username || 'User',
+        avatar_url: raw.user?.avatar_url || 'https://a1.sndcdn.com/images/default_avatar_large.png',
+      },
+    };
+  }
+
   public async getTrackComments(trackId: number): Promise<Comment[]> {
-    const localKey = `sc_comments_${trackId}`;
-    let localComments: Comment[] = [];
-    try {
-      const stored = localStorage.getItem(localKey);
-      if (stored) localComments = JSON.parse(stored);
-    } catch {}
-
-    try {
-      const res = await this.fetchWithRetry(
-        this.buildUrl(`/tracks/${trackId}/comments`, { threaded: 0, filter_replies: 0, limit: 40 })
-      );
-      let remoteComments: Comment[] = [];
-      if (res.ok) {
-        const data = await res.json();
-        const collection = data.collection || [];
-        remoteComments = collection.map((c: any) => ({
-          id: c.id,
-          body: c.body,
-          timestamp: c.timestamp,
-          created_at: c.created_at,
-          user: {
-            id: c.user?.id,
-            username: c.user?.username || 'User',
-            avatar_url: c.user?.avatar_url || 'https://a1.sndcdn.com/images/default_avatar_large.png',
-          },
-        }));
-      }
-
-      const map = new Map<number, Comment>();
-      for (const c of localComments) map.set(c.id, c);
-      for (const c of remoteComments) map.set(c.id, c);
-      const all = Array.from(map.values());
-      all.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-      return all;
-    } catch {
-      return localComments;
-    }
+    const res = this.requireOk(await this.fetchWithRetry(
+      this.buildUrl(`/tracks/${trackId}/comments`, { threaded: 0, filter_replies: 0, limit: 40 })
+    ));
+    const data = await res.json();
+    return (Array.isArray(data.collection) ? data.collection : []).map((comment: any) => this.mapComment(comment));
   }
 
   public async postTrackComment(trackId: number, body: string, timestampMs: number): Promise<Comment | null> {
     if (!body.trim()) return null;
-    const session = authService.getSession();
-    const user = session.user;
-
-    const newComment: Comment = {
-      id: Date.now(),
-      body: body.trim(),
-      timestamp: Math.round(timestampMs),
-      created_at: new Date().toISOString(),
-      user: {
-        id: user?.id || Date.now(),
-        username: user?.username || 'You',
-        avatar_url: user?.avatar_url || '',
-      },
-    };
-
-    const localKey = `sc_comments_${trackId}`;
-    try {
-      const stored = localStorage.getItem(localKey);
-      const list: Comment[] = stored ? JSON.parse(stored) : [];
-      list.unshift(newComment);
-      localStorage.setItem(localKey, JSON.stringify(list));
-    } catch {}
-
-    fetch(this.buildUrl(`/tracks/${trackId}/comments`), {
-      method: 'POST',
-      headers: {
-        ...this.getHeaders(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        comment: {
-          body: body.trim(),
-          timestamp: Math.round(timestampMs),
-        },
-      }),
-    }).catch(() => {});
-
-    return newComment;
+    const res = await this.mutate(`/tracks/${trackId}/comments`, 'POST', {
+      comment: { body: body.trim(), timestamp: Math.max(0, Math.round(timestampMs)) },
+    });
+    const data = await res.json();
+    return this.mapComment(data.comment ?? data);
   }
 
   public async fetchWaveformData(waveformUrl: string): Promise<number[]> {
     try {
-      const res = await fetch(waveformUrl);
+      const res = await fetchPublicJson(waveformUrl);
       if (!res.ok) return [];
       const data = await res.json();
       const samples = data.samples || [];
@@ -1439,7 +1477,7 @@ export class SoundCloudApi {
       const barsCount = 76;
       const step = Math.floor(samples.length / barsCount);
       const bars: number[] = [];
-      const maxSample = Math.max(...samples, 1);
+      const maxSample = samples.reduce((max: number, sample: number) => Math.max(max, sample), 1);
 
       for (let i = 0; i < barsCount; i++) {
         const chunk = samples.slice(i * step, (i + 1) * step);
@@ -1586,7 +1624,7 @@ export class SoundCloudApi {
 
   private getLocalRepostSet(): Set<number> {
     try {
-      const saved = localStorage.getItem(LOCAL_REPOSTS_KEY);
+      const saved = localStorage.getItem(this.accountStorageKey(LOCAL_REPOSTS_KEY));
       return new Set(saved ? JSON.parse(saved) : []);
     } catch {
       return new Set();
@@ -1597,32 +1635,28 @@ export class SoundCloudApi {
     return this.getLocalRepostSet().has(trackId);
   }
 
-  public toggleRepost(trackOrId: Track | number): boolean {
-    const track = typeof trackOrId === 'number' ? this.trackRegistry.get(trackOrId) : trackOrId;
+  public async toggleRepost(trackOrId: Track | number): Promise<boolean> {
     const trackId = typeof trackOrId === 'number' ? trackOrId : trackOrId.id;
-    const set = this.getLocalRepostSet();
-    const isNow = !set.has(trackId);
-    if (isNow) set.add(trackId);
-    else set.delete(trackId);
-    try {
-      localStorage.setItem(LOCAL_REPOSTS_KEY, JSON.stringify(Array.from(set)));
-    } catch {}
-    if (track) {
-      track.reposted = isNow;
-      this.registerTrack(track);
-    }
-    if (authService.isAuthenticated()) {
-      fetch(this.buildUrl(`/me/track_reposts/${trackId}`), {
-        method: isNow ? 'PUT' : 'DELETE',
-        headers: this.getHeaders(),
-      }).catch(() => {});
-    }
-    return isNow;
+    const track = typeof trackOrId === 'number' ? this.getTrack(trackId) : trackOrId;
+    return this.queueMutation(`repost:${trackId}`, async () => {
+      const wasReposted = track?.reposted ?? this.isTrackReposted(trackId);
+      if (authService.isAuthenticated()) {
+        await this.mutate(`/me/track_reposts/${trackId}`, wasReposted ? 'DELETE' : 'PUT');
+      }
+      const set = this.getLocalRepostSet();
+      if (wasReposted) set.delete(trackId);
+      else set.add(trackId);
+      localStorage.setItem(this.accountStorageKey(LOCAL_REPOSTS_KEY), JSON.stringify([...set]));
+      if (track) track.reposted = !wasReposted;
+      const registered = this.getTrack(trackId);
+      if (registered) registered.reposted = !wasReposted;
+      return !wasReposted;
+    });
   }
 
   private getLocalFollowSet(): Set<number> {
     try {
-      const saved = localStorage.getItem(LOCAL_FOLLOWS_KEY);
+      const saved = localStorage.getItem(this.accountStorageKey(LOCAL_FOLLOWS_KEY));
       return new Set(saved ? JSON.parse(saved) : []);
     } catch {
       return new Set();
@@ -1632,44 +1666,37 @@ export class SoundCloudApi {
   public isArtistFollowed(artistId: number): boolean {
     if (this.getLocalFollowSet().has(artistId)) return true;
     try {
-      return Boolean(localStorage.getItem(`sc_followed_${artistId}`));
+      return Boolean(localStorage.getItem(this.accountStorageKey(`sc_followed_${artistId}`)));
     } catch {
       return false;
     }
   }
 
-  public toggleFollowArtist(artist: UserProfile): boolean {
-    const set = this.getLocalFollowSet();
-    const isNow = !this.isArtistFollowed(artist.id);
-    if (isNow) {
-      set.add(artist.id);
-      try {
-        localStorage.setItem(`sc_followed_${artist.id}`, JSON.stringify(artist));
-      } catch {}
-    } else {
-      set.delete(artist.id);
-      try {
-        localStorage.removeItem(`sc_followed_${artist.id}`);
-      } catch {}
-    }
-    try {
-      localStorage.setItem(LOCAL_FOLLOWS_KEY, JSON.stringify(Array.from(set)));
-    } catch {}
-
-    if (authService.isAuthenticated()) {
-      fetch(this.buildUrl(`/me/followings/${artist.id}`), {
-        method: isNow ? 'PUT' : 'DELETE',
-        headers: this.getHeaders(),
-      }).catch(() => {});
-    }
-    return isNow;
+  public async toggleFollowArtist(artist: UserProfile): Promise<boolean> {
+    return this.queueMutation(`follow:${artist.id}`, async () => {
+      const wasFollowed = this.isArtistFollowed(artist.id);
+      if (authService.isAuthenticated()) {
+        await this.mutate(`/me/followings/${artist.id}`, wasFollowed ? 'DELETE' : 'PUT');
+      }
+      const set = this.getLocalFollowSet();
+      const key = this.accountStorageKey(`sc_followed_${artist.id}`);
+      if (wasFollowed) {
+        set.delete(artist.id);
+        localStorage.removeItem(key);
+      } else {
+        set.add(artist.id);
+        localStorage.setItem(key, JSON.stringify(artist));
+      }
+      localStorage.setItem(this.accountStorageKey(LOCAL_FOLLOWS_KEY), JSON.stringify([...set]));
+      return !wasFollowed;
+    });
   }
 
   public async getFollowingArtists(limit = 40): Promise<UserProfile[]> {
     const localArtists: UserProfile[] = [];
     for (const id of this.getLocalFollowSet()) {
       try {
-        const raw = localStorage.getItem(`sc_followed_${id}`);
+        const raw = localStorage.getItem(this.accountStorageKey(`sc_followed_${id}`));
         if (raw && raw.startsWith('{')) {
           localArtists.push(JSON.parse(raw));
         }
@@ -1683,12 +1710,10 @@ export class SoundCloudApi {
 
     try {
       const endpoint = userId ? `/users/${userId}/followings` : '/me/followings';
-      const res = await this.fetchWithRetry(this.buildUrl(endpoint, { limit }));
-      if (!res.ok) return localArtists;
-      const data = await res.json();
+      const collection = await this.readPages(this.buildUrl(endpoint, { limit }));
       const map = new Map<number, UserProfile>();
       for (const a of localArtists) map.set(a.id, a);
-      for (const u of data.collection || []) {
+      for (const u of collection) {
         if (!u?.id) continue;
         map.set(u.id, {
           id: u.id,
@@ -1712,7 +1737,7 @@ export class SoundCloudApi {
 
   public isPlaylistLiked(playlistId: number | string): boolean {
     try {
-      const saved = localStorage.getItem(LOCAL_LIKED_PLAYLISTS_KEY);
+      const saved = localStorage.getItem(this.accountStorageKey(LOCAL_LIKED_PLAYLISTS_KEY));
       const list: Array<number | string> = saved ? JSON.parse(saved) : [];
       return list.includes(playlistId);
     } catch {
@@ -1720,33 +1745,31 @@ export class SoundCloudApi {
     }
   }
 
-  public toggleLikePlaylist(playlistId: number | string): boolean {
-    let list: Array<number | string> = [];
-    try {
-      const saved = localStorage.getItem(LOCAL_LIKED_PLAYLISTS_KEY);
-      if (saved) list = JSON.parse(saved);
-    } catch {}
-    const idx = list.indexOf(playlistId);
-    const isNow = idx === -1;
-    if (isNow) list.unshift(playlistId);
-    else list.splice(idx, 1);
-    try {
-      localStorage.setItem(LOCAL_LIKED_PLAYLISTS_KEY, JSON.stringify(list));
-    } catch {}
-
-    const userId = authService.getSession().user?.id;
-    if (userId && typeof playlistId === 'number') {
-      fetch(this.buildUrl(`/users/${userId}/playlist_likes/${playlistId}`), {
-        method: isNow ? 'PUT' : 'DELETE',
-        headers: this.getHeaders(),
-      }).catch(() => {});
-    }
-    return isNow;
+  public async toggleLikePlaylist(playlistId: number | string): Promise<boolean> {
+    return this.queueMutation(`playlist-like:${playlistId}`, async () => {
+      const wasLiked = this.isPlaylistLiked(playlistId);
+      const isRemote = !String(playlistId).startsWith('custom-');
+      if (isRemote && authService.isAuthenticated()) {
+        const userId = authService.getSession().user?.id ?? (await this.getCurrentUser())?.id;
+        if (!userId) {
+          const message = 'Could not verify the SoundCloud account';
+          this.notifyNetworkError(message);
+          throw new Error(message);
+        }
+        await this.mutate(`/users/${userId}/playlist_likes/${playlistId}`, wasLiked ? 'DELETE' : 'PUT');
+      }
+      const key = this.accountStorageKey(LOCAL_LIKED_PLAYLISTS_KEY);
+      const list: (number | string)[] = JSON.parse(localStorage.getItem(key) || '[]');
+      const updated = list.filter((id) => String(id) !== String(playlistId));
+      if (!wasLiked) updated.push(playlistId);
+      localStorage.setItem(key, JSON.stringify(updated));
+      return !wasLiked;
+    });
   }
 
   public getCustomPlaylists(): Playlist[] {
     try {
-      const saved = localStorage.getItem(LOCAL_PLAYLISTS_KEY);
+      const saved = localStorage.getItem(this.accountStorageKey(LOCAL_PLAYLISTS_KEY));
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -1755,132 +1778,134 @@ export class SoundCloudApi {
 
   private saveCustomPlaylists(list: Playlist[]): void {
     try {
-      localStorage.setItem(LOCAL_PLAYLISTS_KEY, JSON.stringify(list));
+      localStorage.setItem(this.accountStorageKey(LOCAL_PLAYLISTS_KEY), JSON.stringify(list.map((playlist) => ({
+        ...playlist,
+        tracks: playlist.tracks.map(({ streamUrl, track_authorization, ...track }) => track),
+      }))));
     } catch {}
   }
 
-  public createCustomPlaylist(title: string, initialTrack?: Track): Playlist {
+  public async createCustomPlaylist(title: string, initialTrack?: Track): Promise<Playlist> {
     const cleanTitle = title.trim() || 'Новый плейлист';
     const user = authService.getSession().user;
-    const newPlaylist: Playlist = {
-      id: `custom-${Date.now()}`,
+    let id: number | string = `custom-${crypto.randomUUID()}`;
+    if (authService.isAuthenticated()) {
+      const response = await this.mutate('/playlists', 'POST', {
+        playlist: { title: cleanTitle, sharing: 'private', tracks: initialTrack ? [initialTrack.id] : [] },
+      });
+      const data = await response.json();
+      id = data.id ?? data.playlist?.id;
+      if (!id) throw new Error('SoundCloud did not return a playlist ID');
+    }
+    const timestamp = new Date().toISOString();
+    const playlist: Playlist = {
+      id,
       title: cleanTitle,
       artist: user?.username || 'Вы',
       artwork: initialTrack?.artwork || '',
       updatedDaysAgo: 0,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: timestamp,
+      updated_at: timestamp,
       tracks: initialTrack ? [initialTrack] : [],
     };
-    const existing = this.getCustomPlaylists();
-    existing.unshift(newPlaylist);
-    this.saveCustomPlaylists(existing);
-
-    if (authService.isAuthenticated()) {
-      fetch(this.buildUrl('/playlists'), {
-        method: 'POST',
-        headers: { ...this.getHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          playlist: {
-            title: cleanTitle,
-            sharing: 'public',
-            tracks: initialTrack ? [initialTrack.id] : [],
-          },
-        }),
-      }).catch(() => {});
-    }
-    return newPlaylist;
+    this.saveCustomPlaylists([playlist, ...this.getCustomPlaylists()]);
+    this.responseCache.clear();
+    return playlist;
   }
 
-  public addTrackToCustomPlaylist(playlistId: number | string, track: Track): boolean {
-    const list = this.getCustomPlaylists();
-    const target = list.find((p) => p.id === playlistId);
-    if (!target) return false;
-    if (!target.tracks.some((t) => t.id === track.id)) {
-      target.tracks.push(track);
-      if (!target.artwork && track.artwork) target.artwork = track.artwork;
-      target.updated_at = new Date().toISOString();
-      this.saveCustomPlaylists(list);
-    }
-    return true;
+  public async addTrackToCustomPlaylist(playlistId: number | string, track: Track): Promise<boolean> {
+    return this.queueMutation(`playlist:${playlistId}`, async () => {
+      const target = this.getCustomPlaylists().find((playlist) => String(playlist.id) === String(playlistId));
+      if (!target) return false;
+      if (String(target.id).startsWith('custom-')) {
+        if (target.tracks.some((entry) => entry.id === track.id)) return true;
+      } else {
+        const response = this.requireOk(await this.fetchWithRetry(this.buildUrl(`/playlists/${target.id}`)));
+        const data = await response.json();
+        if (!Array.isArray(data.tracks)) throw new Error('Could not read the SoundCloud playlist');
+        const ids = data.tracks.map((entry: any) => entry?.id ?? entry);
+        if (ids.some((id: unknown) => String(id) === String(track.id))) return true;
+        await this.mutate(`/playlists/${target.id}`, 'PUT', { playlist: { tracks: [...ids, track.id] } });
+      }
+      const latest = this.getCustomPlaylists();
+      const stored = latest.find((playlist) => String(playlist.id) === String(playlistId));
+      if (!stored) return false;
+      if (!stored.tracks.some((entry) => entry.id === track.id)) stored.tracks.push(track);
+      if (!stored.artwork) stored.artwork = track.artwork;
+      stored.updated_at = new Date().toISOString();
+      this.saveCustomPlaylists(latest);
+      this.responseCache.clear();
+      return true;
+    });
   }
 
   public async getStreamPaginated(
     cursor?: string,
-    limit: number = 25
+    limit: number = 25,
+    signal?: AbortSignal
   ): Promise<PaginatedResult<StreamFeedItem>> {
-    const targetUrl = cursor
-      ? (() => {
-          const u = new URL(cursor);
-          u.searchParams.set('client_id', authService.getClientId());
-          return u.toString();
-        })()
-      : this.buildUrl('/stream', { limit });
+    const firstPage = this.buildUrl('/stream', { limit });
+    const targetUrl = cursor ? this.pageUrl(cursor, firstPage) : firstPage;
+    const res = this.requireOk(await this.fetchWithRetry(targetUrl, { signal }));
+    const data = await res.json();
+    const collection = data.collection || [];
+    const localLikes = new Set(this.getLocalLikes().map((t) => t.id));
+    const items: StreamFeedItem[] = [];
 
-    try {
-      const res = await this.fetchWithRetry(targetUrl);
-      if (!res.ok) return { items: [] };
-      const data = await res.json();
-      const collection = data.collection || [];
-      const localLikes = new Set(this.getLocalLikes().map((t) => t.id));
-      const items: StreamFeedItem[] = [];
+    for (const rawItem of collection) {
+      const typeStr = String(rawItem.type || '');
+      const isRepost = typeStr.includes('repost');
+      const rawTrack = rawItem.track;
+      const rawPlaylist = rawItem.playlist;
 
-      for (const rawItem of collection) {
-        const typeStr = String(rawItem.type || '');
-        const isRepost = typeStr.includes('repost');
-        const rawTrack = rawItem.track;
-        const rawPlaylist = rawItem.playlist;
-
-        if (rawTrack && rawTrack.id) {
-          const track = this.mapRawTrack(rawTrack);
-          if (localLikes.has(track.id)) track.liked = true;
-          this.registerTrack(track);
-          items.push({
-            id: `${typeStr}-${track.id}-${rawItem.created_at || ''}`,
-            type: isRepost ? 'repost' : 'track',
-            createdAt: rawItem.created_at || track.created_at || '',
-            actorName: rawItem.user?.username || track.artist,
-            actorAvatar: rawItem.user?.avatar_url || track.user?.avatar_url,
-            actorId: rawItem.user?.id || track.artistId,
-            track,
-          });
-        } else if (rawPlaylist && rawPlaylist.id) {
-          const tracks = await this.resolvePlaylistTracks((rawPlaylist.tracks || []).slice(0, 10));
-          const playlist: Playlist = {
-            id: rawPlaylist.id,
-            title: rawPlaylist.title || 'Playlist',
-            artist: rawPlaylist.user?.username || 'SoundCloud',
-            artwork: rawPlaylist.artwork_url || tracks[0]?.artwork || rawPlaylist.user?.avatar_url || '',
-            updatedDaysAgo: this.daysAgo(rawPlaylist.last_modified || rawPlaylist.created_at),
-            created_at: rawPlaylist.created_at,
-            tracks,
-          };
-          items.push({
-            id: `playlist-${playlist.id}-${rawItem.created_at || ''}`,
-            type: 'playlist',
-            createdAt: rawItem.created_at || '',
-            actorName: rawItem.user?.username || playlist.artist,
-            actorAvatar: rawItem.user?.avatar_url,
-            actorId: rawItem.user?.id,
-            playlist,
-          });
-        }
+      if (rawTrack && rawTrack.id) {
+        const track = this.mapRawTrack(rawTrack);
+        if (localLikes.has(track.id)) track.liked = true;
+        this.registerTrack(track);
+        items.push({
+          id: `${typeStr}-${track.id}-${rawItem.created_at || ''}`,
+          type: isRepost ? 'repost' : 'track',
+          createdAt: rawItem.created_at || track.created_at || '',
+          actorName: rawItem.user?.username || track.artist,
+          actorAvatar: rawItem.user?.avatar_url || track.user?.avatar_url,
+          actorId: rawItem.user?.id || track.artistId,
+          track,
+        });
+      } else if (rawPlaylist && rawPlaylist.id) {
+        const tracks = await this.resolvePlaylistTracks((rawPlaylist.tracks || []).slice(0, 10));
+        const playlist: Playlist = {
+          id: rawPlaylist.id,
+          title: rawPlaylist.title || 'Playlist',
+          artist: rawPlaylist.user?.username || 'SoundCloud',
+          artwork: rawPlaylist.artwork_url || tracks[0]?.artwork || rawPlaylist.user?.avatar_url || '',
+          updatedDaysAgo: this.daysAgo(rawPlaylist.last_modified || rawPlaylist.created_at),
+          created_at: rawPlaylist.created_at,
+          tracks,
+        };
+        items.push({
+          id: `playlist-${playlist.id}-${rawItem.created_at || ''}`,
+          type: 'playlist',
+          createdAt: rawItem.created_at || '',
+          actorName: rawItem.user?.username || playlist.artist,
+          actorAvatar: rawItem.user?.avatar_url,
+          actorId: rawItem.user?.id,
+          playlist,
+        });
       }
-
-      return {
-        items,
-        nextCursor: data.next_href || undefined,
-      };
-    } catch {
-      return { items: [] };
     }
+
+    return {
+      items,
+      nextCursor: this.nextPage(data, targetUrl),
+    };
   }
 
   public async searchAll(
     query: string,
     kind: 'all' | 'tracks' | 'playlists' | 'users',
     cursor?: string,
-    limit: number = 30
+    limit: number = 30,
+    signal?: AbortSignal
   ): Promise<{
     tracks: Track[];
     playlists: Playlist[];
@@ -1899,16 +1924,9 @@ export class SoundCloudApi {
         ? '/search/users'
         : '/search';
 
-    const targetUrl = cursor
-      ? (() => {
-          const u = new URL(cursor);
-          u.searchParams.set('client_id', authService.getClientId());
-          return u.toString();
-        })()
-      : this.buildUrl(endpoint, { q: trimmed, limit });
-
-    const res = await this.fetchWithRetry(targetUrl);
-    if (!res.ok) return { tracks: [], playlists: [], users: [] };
+    const firstPage = this.buildUrl(endpoint, { q: trimmed, limit });
+    const targetUrl = cursor ? this.pageUrl(cursor, firstPage) : firstPage;
+    const res = this.requireOk(await this.fetchWithRetry(targetUrl, { signal }));
     const data = await res.json();
     const collection = data.collection || [];
     const localLikes = new Set(this.getLocalLikes().map((t) => t.id));
@@ -1924,8 +1942,8 @@ export class SoundCloudApi {
         if (localLikes.has(tr.id)) tr.liked = true;
         this.registerTrack(tr);
         tracks.push(tr);
-      } else if (itemKind === 'playlist' || item.tracks || item.track_count !== undefined) {
-        const resolved = item.tracks ? await this.resolvePlaylistTracks(item.tracks.slice(0, 12)) : [];
+      } else if (itemKind === 'playlist' || Array.isArray(item.tracks)) {
+        const resolved = Array.isArray(item.tracks) ? item.tracks.filter((track: any) => track?.id && track.title).slice(0, 12).map((track: any) => this.mapRawTrack(track)) : [];
         playlists.push({
           id: item.id,
           title: item.title || 'Playlist',
@@ -1956,7 +1974,7 @@ export class SoundCloudApi {
       tracks,
       playlists,
       users,
-      nextCursor: data.next_href || undefined,
+      nextCursor: this.nextPage(data, targetUrl),
     };
   }
 }

@@ -202,27 +202,30 @@ export interface DiscordPresenceTrack {
 
 export interface ElectronAPI {
   platform: string;
+  architecture: string;
+  overlayNativeDrag: boolean;
   setDiscordPresence: (track: DiscordPresenceTrack | null) => void;
   openLoginWindow: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   syncSession: () => Promise<{ success: boolean; token?: string; clientId?: string; error?: string }>;
   getClientId: (forceRefresh?: boolean) => Promise<string>;
-  downloadTrack: (trackData: any) => Promise<{ success: boolean; filePath?: string; error?: string }>;
-  openDownloadsFolder: () => Promise<boolean>;
+  downloadTrack: (trackData: { title: string; artist: string; streamUrl: string; protocol: string; mimeType: string; destinationFolder?: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; status?: number }>;
+  openDownloadsFolder: () => Promise<{ success: boolean; error?: string }>;
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<void>;
   closeWindow: () => Promise<void>;
-  selectSaveFile: (defaultName: string) => Promise<string | null>;
-  selectDownloadFolder: () => Promise<string | null>;
+  getDownloadFolder: () => Promise<string>;
+  selectDownloadFolder: (saveAsDefault?: boolean) => Promise<string | null>;
   selectBackgroundFile: () => Promise<any>;
   setProxy: (rule: string | null) => Promise<{ success: boolean; proxy?: string; error?: string; status?: NetworkStatus }>;
   testProxy: (rule?: string | null) => Promise<any>;
   detectLocalProxy: () => Promise<any>;
   getNetworkSettings: () => Promise<any>;
   getNetworkStatus?: () => Promise<NetworkStatus>;
-  setNetworkMode?: (mode: 'auto' | 'builtin' | 'manual' | 'direct', manualProxy?: string) => Promise<{ success: boolean; status: NetworkStatus }>;
+  setNetworkMode?: (mode: 'auto' | 'builtin' | 'manual' | 'direct', manualProxy?: string) => Promise<{ success: boolean; status: NetworkStatus; error?: string }>;
   refreshNetworkRoute?: () => Promise<NetworkStatus>;
   onNetworkStatusChanged?: (callback: (status: NetworkStatus) => void) => () => void;
-  apiFetch?: (opts: { url: string; method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }) => Promise<{ ok: boolean; status: number; statusText: string; body: string; error?: string }>;
+  abortApiFetch?: (requestId: string) => Promise<void>;
+  apiFetch?: (opts: { requestId?: string; url: string; method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }) => Promise<{ ok: boolean; status: number; statusText: string; body: string; retryAfter?: string | null; error?: string }>;
   loadAuthSession?: () => Promise<AuthSession | null>;
   saveAuthSession?: (data: AuthSession) => Promise<{ success: boolean }>;
   clearAuthSession?: () => Promise<{ success: boolean }>;

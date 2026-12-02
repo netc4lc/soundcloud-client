@@ -186,6 +186,7 @@ export class AudioService {
     this.audio.addEventListener('waiting', () => {
       if (this.currentTrack) {
         this.isBuffering = true;
+        this.startLoadWatchdog(this.currentPlaySessionId);
         this.notify();
       }
     });
@@ -199,6 +200,7 @@ export class AudioService {
     });
 
     this.audio.addEventListener('playing', () => {
+      this.clearLoadWatchdog();
       this.isPlaying = true;
       this.isBuffering = false;
       this.recoveryAttempts = 0;
@@ -219,6 +221,7 @@ export class AudioService {
     });
 
     this.audio.addEventListener('pause', () => {
+      this.clearLoadWatchdog();
       this.isPlaying = false;
       this.isBuffering = false;
       this.stopProgressTicker();
@@ -264,6 +267,7 @@ export class AudioService {
       return;
     }
 
+    const resumeTime = Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0;
     this.isRecovering = true;
     this.recoveryAttempts += 1;
     this.isBuffering = true;
@@ -277,10 +281,13 @@ export class AudioService {
         false
       );
 
-      if (!nextRes.candidate) {
+      if (sessionId !== this.currentPlaySessionId) return;
+
+      if (!nextRes.candidate && !nextRes.rateLimited) {
         if (window.electronAPI?.refreshNetworkRoute) {
           await window.electronAPI.refreshNetworkRoute().catch(() => {});
         }
+        if (sessionId !== this.currentPlaySessionId) return;
         nextRes = await soundcloudApi.getTrackStreamCandidate(track, 0, true);
       }
 
@@ -288,16 +295,19 @@ export class AudioService {
 
       if (nextRes.candidate) {
         this.nextCandidateOffset = nextRes.nextOffset;
-        await this.attachAndPlayCandidate(nextRes.candidate, sessionId, track);
+        this.isRecovering = false;
+        await this.attachAndPlayCandidate(nextRes.candidate, sessionId, track, resumeTime);
       } else {
         this.isPlaying = false;
         this.isBuffering = false;
         this.destroyHls();
         this.notify();
-        this.onErrorCallback?.(track, 'Трек недоступен или заблокирован в текущем сетевом маршруте');
+        if (!nextRes.rateLimited) {
+          this.onErrorCallback?.(track, 'Трек недоступен или заблокирован в текущем сетевом маршруте');
+        }
       }
     } finally {
-      this.isRecovering = false;
+      if (sessionId === this.currentPlaySessionId) this.isRecovering = false;
     }
   }
 
@@ -463,6 +473,16 @@ export class AudioService {
     } catch {}
   }
 
+  private startLoadWatchdog(sessionId: number): void {
+    if (this.loadWatchdogTimer) return;
+    this.loadWatchdogTimer = setTimeout(() => {
+      this.loadWatchdogTimer = null;
+      if (sessionId === this.currentPlaySessionId && this.isBuffering) {
+        void this.tryFallbackOrFail(sessionId, 'Таймаут загрузки аудиопотока');
+      }
+    }, 12000);
+  }
+
   private async attachAndPlayCandidate(
     candidate: StreamCandidate,
     sessionId: number,
@@ -475,11 +495,7 @@ export class AudioService {
     (track as any).isPreview = candidate.snipped;
     const streamUrl = candidate.url;
 
-    this.loadWatchdogTimer = setTimeout(() => {
-      if (sessionId === this.currentPlaySessionId && this.isBuffering) {
-        this.tryFallbackOrFail(sessionId, 'Таймаут загрузки аудиопотока');
-      }
-    }, 8000);
+    this.startLoadWatchdog(sessionId);
 
     if ((streamUrl.includes('.m3u8') || candidate.protocol === 'hls') && Hls.isSupported()) {
       const hls = new Hls({
@@ -497,10 +513,13 @@ export class AudioService {
       });
       this.hls = hls;
 
+      let mediaRecoveries = 0;
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (sessionId !== this.currentPlaySessionId || this.hls !== hls) return;
         if (data.fatal) {
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries++ === 0) {
+            this.isBuffering = true;
+            this.startLoadWatchdog(sessionId);
             hls.recoverMediaError();
             return;
           }
@@ -510,8 +529,6 @@ export class AudioService {
         }
       });
 
-      hls.loadSource(streamUrl);
-      hls.attachMedia(this.audio);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (sessionId !== this.currentPlaySessionId || this.hls !== hls) return;
         if (startTimeSeconds > 0) {
@@ -528,6 +545,8 @@ export class AudioService {
           });
         }
       });
+      hls.attachMedia(this.audio);
+      hls.loadSource(streamUrl);
     } else {
       this.audio.src = streamUrl;
       if (startTimeSeconds > 0) {
@@ -585,11 +604,12 @@ export class AudioService {
     let res = await soundcloudApi.getTrackStreamCandidate(track, 0, forceRefresh);
     if (sessionId !== this.currentPlaySessionId) return;
 
-    if (!res.candidate) {
+    if (!res.candidate && !res.rateLimited) {
 
       if (window.electronAPI?.refreshNetworkRoute) {
         await window.electronAPI.refreshNetworkRoute().catch(() => {});
       }
+      if (sessionId !== this.currentPlaySessionId) return;
       res = await soundcloudApi.getTrackStreamCandidate(track, 0, true);
       if (sessionId !== this.currentPlaySessionId) return;
     }
@@ -598,7 +618,9 @@ export class AudioService {
       this.isPlaying = false;
       this.isBuffering = false;
       this.notify();
-      this.onErrorCallback?.(track, 'Не удалось получить аудиопоток (проверьте сеть или обход)');
+      if (!res.rateLimited) {
+        this.onErrorCallback?.(track, 'Не удалось получить аудиопоток (проверьте сеть или обход)');
+      }
       return;
     }
 

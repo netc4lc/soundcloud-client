@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Radio,
@@ -63,9 +63,15 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [repostedMap, setRepostedMap] = useState<Record<number, boolean>>({});
   const isAuth = authService.isAuthenticated();
 
+  const feedRequest = useRef<AbortController>();
+  const [pageError, setPageError] = useState<string | null>(null);
   const loadFeed = useCallback(
     async (cursor?: string) => {
       const isMore = Boolean(cursor);
+      feedRequest.current?.abort();
+      const request = new AbortController();
+      feedRequest.current = request;
+      setPageError(null);
       if (isMore) setLoadingMore(true);
       else {
         setLoading(true);
@@ -74,15 +80,15 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       try {
         if (isAuth) {
-          const res = await soundcloudApi.getStreamPaginated(cursor, 25);
-          if (res.items.length > 0) {
-            setFeedItems((prev) => (isMore ? [...prev, ...res.items] : res.items));
-            setNextCursor(res.nextCursor);
-            return;
-          }
+          const res = await soundcloudApi.getStreamPaginated(cursor, 25, request.signal);
+          if (request.signal.aborted) return;
+          setFeedItems((prev) => isMore ? [...new Map([...prev, ...res.items].map((item) => [item.id, item])).values()] : res.items);
+          setNextCursor(res.nextCursor);
+          return;
         }
         if (!isMore) {
           const trending = await soundcloudApi.getTrending(35);
+          if (request.signal.aborted) return;
           const fallbackItems: StreamFeedItem[] = trending.map((tr) => ({
             id: `trending-${tr.id}`,
             type: 'track',
@@ -96,10 +102,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
           setNextCursor(undefined);
         }
       } catch (err: any) {
-        if (!isMore) setError(err?.message || 'Failed to load feed');
+        if (!request.signal.aborted) {
+          (isMore ? setPageError : setError)(err?.message || 'Failed to load feed');
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (!request.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [isAuth]
@@ -130,8 +140,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
     [filteredItems]
   );
 
-  const handleToggleRepost = (track: Track) => {
-    const next = soundcloudApi.toggleRepost(track);
+  const handleToggleRepost = async (track: Track) => {
+    const next = await soundcloudApi.toggleRepost(track).catch(() => undefined);
+    if (next === undefined) return;
     setRepostedMap((prev) => ({ ...prev, [track.id]: next }));
   };
 
@@ -442,6 +453,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
             );
           })}
 
+          {pageError && <p role="alert" className="text-sm text-red-400">{pageError}</p>}
           {nextCursor && (
             <div className="flex justify-center pt-2">
               <Button
