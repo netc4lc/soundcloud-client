@@ -162,5 +162,5 @@ jobs:
               gh release edit "$RELEASE_TAG" --draft=false
             fi
           else
-            gh release create "$RELEASE_TAG" release/* --verify-tag --title "$RELEASE_TAG" --notes ''
+            gh release create "$RELEASE_TAG" release/* --verify-tag --title "$RELEASE_TAG" --notes-from-tag
           fi
