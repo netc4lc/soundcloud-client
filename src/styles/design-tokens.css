@@ -23,16 +23,16 @@
   --sc-accent-hover: #ff6a00;
   --sc-accent-active: #e64d00;
   --sc-accent-soft: rgba(255, 85, 0, 0.12);
-  --sc-accent-glow: 0 10px 26px -4px color-mix(in srgb, var(--sc-accent) 44%, transparent), 0 3px 10px color-mix(in srgb, var(--sc-accent) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --sc-accent-glow: 0 4px 14px -2px color-mix(in srgb, var(--sc-accent) 24%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 
-  --sc-shadow-well: inset 0 2px 6px rgba(0, 0, 0, 0.56), inset 0 0 0 1px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.05);
-  --sc-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.48), 0 12px 26px -6px rgba(0, 0, 0, 0.64), 0 22px 48px -12px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --sc-shadow-card-hover: 0 6px 14px rgba(0, 0, 0, 0.56), 0 20px 40px -8px rgba(0, 0, 0, 0.78), 0 32px 68px -14px rgba(0, 0, 0, 0.84), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --sc-shadow-hero: 0 10px 24px rgba(0, 0, 0, 0.55), 0 28px 64px -12px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --sc-shadow-bar-top: 0 8px 28px rgba(0, 0, 0, 0.65), 0 20px 48px -12px rgba(0, 0, 0, 0.78), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
-  --sc-shadow-bar-bottom: 0 -12px 38px rgba(0, 0, 0, 0.74), 0 -3px 12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  --sc-shadow-glass: 0 22px 54px rgba(0, 0, 0, 0.82), 0 8px 22px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --sc-shadow-artwork: 0 12px 30px -4px rgba(0, 0, 0, 0.82), 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --sc-shadow-well: none;
+  --sc-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.14), 0 8px 20px -4px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --sc-shadow-card-hover: 0 4px 10px rgba(0, 0, 0, 0.18), 0 12px 28px -6px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --sc-shadow-hero: 0 4px 14px rgba(0, 0, 0, 0.20), 0 14px 36px -8px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --sc-shadow-bar-top: 0 4px 16px rgba(0, 0, 0, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+  --sc-shadow-bar-bottom: 0 -4px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --sc-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.38), 0 3px 10px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --sc-shadow-artwork: 0 4px 12px -2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 
   
   --sc-text-primary: #ffffff;

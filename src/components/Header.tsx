@@ -287,7 +287,7 @@ export default function Header({
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={t('searchPlaceholder')}
-          className="w-full rounded-full border border-sc-border bg-sc-bg-elevated py-1.5 pl-8 pr-8 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:bg-sc-surface focus:outline-none transition-all sc-depth-well"
+          className="w-full rounded-full border border-sc-border bg-sc-surface hover:border-sc-border-strong py-1.5 pl-8 pr-8 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:bg-sc-surface-2 focus:outline-none transition-all"
         />
         {searchInput && (
           <button

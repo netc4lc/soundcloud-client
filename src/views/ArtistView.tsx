@@ -296,9 +296,9 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
           <div
             key={p.id}
             onClick={() => onSelectPlaylist?.(p)}
-            className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3 sc-depth-card hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5"
+            className="group cursor-pointer rounded-sc-card border border-sc-border bg-sc-surface p-3 sc-depth-card hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5"
           >
-            <div className="relative aspect-square rounded-sc overflow-hidden mb-2.5 bg-sc-bg border border-sc-border sc-depth-artwork">
+            <div className="relative aspect-square rounded-[10px] overflow-hidden mb-2.5 bg-sc-bg border border-sc-border sc-depth-artwork">
               {p.artwork ? (
                 <img
                   src={p.artwork}
