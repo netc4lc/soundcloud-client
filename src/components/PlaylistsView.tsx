@@ -250,7 +250,7 @@ export default function PlaylistsView({
               onClick={() => handleOpenPlaylist(p)}
               className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface/80 p-3 hover:bg-sc-hover hover:border-sc-accent/40 hover:-translate-y-0.5 sc-depth-card flex flex-col justify-between"
             >
-              <div className="relative aspect-square w-full rounded-sc overflow-hidden bg-sc-bg mb-2.5 border border-sc-border/60 sc-depth-artwork">
+              <div className="relative aspect-square w-full rounded-sc overflow-hidden bg-sc-bg mb-2.5 border border-sc-border-subtle sc-depth-artwork">
                 {p.artwork ? (
                   <img
                     src={p.artwork}

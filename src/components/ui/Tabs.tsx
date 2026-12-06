@@ -41,8 +41,8 @@ export const Tabs: React.FC<TabsProps> = ({
               className={clsx(
                 'px-3.5 py-2 rounded-sc text-xs font-semibold transition-all duration-150 flex items-center justify-center gap-2 outline-none select-none whitespace-nowrap border',
                 isActive
-                  ? 'bg-sc-surface-2 text-white shadow-sm border-sc-border-strong ring-1 ring-white/10'
-                  : 'bg-sc-surface-2/40 border-sc-border/60 text-sc-text-secondary hover:text-white hover:bg-sc-surface-2 hover:border-sc-border'
+                  ? 'bg-sc-surface-2 text-white sc-depth-card border-sc-border-strong ring-1 ring-white/10'
+                  : 'bg-sc-surface-2/40 border-sc-border-subtle text-sc-text-secondary hover:text-white hover:bg-sc-surface-2 hover:border-sc-border'
               )}
             >
               {tab.icon && (

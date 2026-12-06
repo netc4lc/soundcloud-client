@@ -499,9 +499,10 @@ export default function Header({
 
       {isElectron && !isMac && (
         <div
-          className="flex items-center h-14 shrink-0 z-50 select-none border-l border-sc-border/40"
+          className="flex items-center h-14 shrink-0 z-50 select-none pl-1"
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
+          <span aria-hidden="true" className="h-4 w-px bg-white/10 mr-1" />
           <button
             onClick={handleMinimize}
             aria-label={t('minimize')}

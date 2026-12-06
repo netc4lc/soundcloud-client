@@ -122,7 +122,7 @@ function CarouselRow({
             className={`p-1.5 rounded-full border border-sc-border bg-sc-surface transition-all ${
               canScrollLeft
                 ? 'text-white hover:border-sc-accent hover:bg-sc-hover cursor-pointer'
-                : 'text-sc-text-secondary/30 border-sc-border/40 cursor-not-allowed opacity-40'
+                : 'text-sc-text-secondary/30 border-sc-border-subtle cursor-not-allowed opacity-40'
             }`}
             title="Назад"
           >
@@ -134,7 +134,7 @@ function CarouselRow({
             className={`p-1.5 rounded-full border border-sc-border bg-sc-surface transition-all ${
               canScrollRight
                 ? 'text-white hover:border-sc-accent hover:bg-sc-hover cursor-pointer'
-                : 'text-sc-text-secondary/30 border-sc-border/40 cursor-not-allowed opacity-40'
+                : 'text-sc-text-secondary/30 border-sc-border-subtle cursor-not-allowed opacity-40'
             }`}
             title="Вперед"
           >

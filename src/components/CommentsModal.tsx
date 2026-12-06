@@ -131,7 +131,7 @@ export default function CommentsModal({
             comments.map((comment) => (
               <div
                 key={comment.id}
-                className="flex items-start gap-3 rounded-sc border border-sc-border/60 bg-sc-surface/40 p-3 hover:bg-sc-surface transition-colors"
+                className="flex items-start gap-3 rounded-sc border border-sc-border-subtle bg-sc-surface/40 p-3 hover:bg-sc-surface transition-colors"
               >
                 {comment.user.avatar_url ? (
                   <img
