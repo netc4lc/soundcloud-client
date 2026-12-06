@@ -41,6 +41,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { Button } from '@/components/ui/Button';
 import { NetworkSettingsPanel } from '@/components/NetworkSettingsPanel';
 import { UpdateSettingsPanel } from '@/components/UpdateSettingsPanel';
+import { LiveWallpaperCanvas } from '@/components/LiveWallpaperCanvas';
 import { useI18n } from '@/services/i18n';
 
 interface SettingsViewProps {
@@ -399,7 +400,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {activeTab === 'background' && (
-        <div className="space-y-6 bg-sc-surface border border-sc-border p-6 rounded-sc-card shadow-lg">
+        <div className="space-y-6 bg-sc-surface border border-sc-border p-6 rounded-sc-card sc-depth-hero">
           <div className="flex items-center justify-between pb-3 border-b border-sc-border">
             <div>
               <h2 className="text-sm font-bold text-white flex items-center gap-2">
@@ -421,11 +422,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {bgConfig.type !== 'none' && bgConfig.url && (
-            <div className="p-3.5 rounded-sc-card border border-sc-border bg-sc-surface-2 flex items-center justify-between gap-3 shadow-sm">
+            <div className="p-3.5 rounded-sc-card border border-sc-border-strong bg-sc-surface-2 flex items-center justify-between gap-3 sc-depth-card">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-16 h-10 rounded-sc bg-black border border-sc-border overflow-hidden shrink-0">
-                  {bgConfig.type === 'video' ? (
-                    <video src={bgConfig.url} autoPlay loop muted className="w-full h-full object-cover" />
+                <div className="w-16 h-10 rounded-sc bg-black border border-sc-border overflow-hidden shrink-0 sc-depth-artwork">
+                  {bgConfig.url.startsWith('live-preset://') ? (
+                    <LiveWallpaperCanvas presetUrl={bgConfig.url} preview className="w-full h-full" />
+                  ) : bgConfig.type === 'video' ? (
+                    <video src={bgConfig.url} autoPlay loop muted playsInline className="w-full h-full object-cover" />
                   ) : (
                     <img src={bgConfig.url} alt="" className="w-full h-full object-cover" />
                   )}
@@ -782,6 +785,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   const isGif = /\.(gif)(\?.*)?$/i.test(w.url);
                   const isLive = isVideo || isGif;
 
+                  const isLivePreset = w.url.startsWith('live-preset://');
                   return (
                     <div
                       key={w.id}
@@ -794,19 +798,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       }
                       onMouseEnter={() => setHoveredVideoId(w.id)}
                       onMouseLeave={() => setHoveredVideoId(null)}
-                      className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] shadow-md ${
+                      className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] sc-depth-card ${
                         isSelected
-                          ? 'border-sc-accent ring-2 ring-sc-accent shadow-sc-accent/25'
+                          ? 'border-sc-accent ring-2 ring-sc-accent sc-depth-accent'
                           : 'border-sc-border hover:border-sc-accent/60'
                       }`}
                     >
-                      <img
-                        src={isGif && isHovered ? w.url : w.thumbnail}
-                        alt={w.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        loading="lazy"
-                      />
-                      {isVideo && isHovered && (
+                      {isLivePreset ? (
+                        <LiveWallpaperCanvas presetUrl={w.url} preview className="w-full h-full" />
+                      ) : (
+                        <img
+                          src={isGif && isHovered ? w.url : w.thumbnail}
+                          alt={w.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          loading="lazy"
+                        />
+                      )}
+                      {!isLivePreset && isVideo && isHovered && (
                         <video
                           src={w.url}
                           autoPlay

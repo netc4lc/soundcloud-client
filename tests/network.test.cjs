@@ -416,3 +416,47 @@ test('omits system artistId 193 on curated system playlists', async () => {
   assert.equal(detail?.artistId, undefined);
   assert.equal(detail?.tracks.length, 1);
 });
+
+test('downloads HLS tracks hosted on soundcloud.cloud with standard media headers', async () => {
+  const folder = await files.mkdtemp(path.join(os.tmpdir(), 'sc-dl-cloud-'));
+  const target = path.join(folder, 'track.m4a');
+  const seenUrls = [];
+  const ftyp = Buffer.from([0, 0, 0, 16, ...Buffer.from('ftypisom'), 0, 0, 0, 0]);
+  const res = await writeDownload({
+    url: 'https://playback.media-streaming.soundcloud.cloud/abc/aac_160k/playlist.m3u8',
+    hls: true,
+    mimeType: 'audio/mp4',
+    chooseDestination: async () => ({ file: target, overwrite: true }),
+    readLimitedBody: async (r) => Buffer.from(await r.text()),
+    fetch: async (u, opts) => {
+      seenUrls.push({ u, referer: opts?.headers?.Referer });
+      if (u.endsWith('playlist.m3u8')) {
+        return new Response('#EXTM3U\n#EXTINF:10,\nhttps://playback.media-streaming.soundcloud.cloud/abc/aac_160k/seg0.m4s\n#EXT-X-ENDLIST\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      return new Response(ftyp, { status: 200, headers: { 'Content-Type': 'audio/mp4' } });
+    },
+  });
+  assert.equal(res.success, true);
+  assert.equal(seenUrls.length, 2);
+  assert.equal(seenUrls[0].referer, 'https://soundcloud.com/');
+  assert.equal(Buffer.compare(await files.readFile(target), ftyp), 0);
+});
+
+test('surfaces CAPTCHA verification clearly when SoundCloud returns 403 DataDome body', async () => {
+  authService.setSession('auth-tok', 'a'.repeat(32), { id: 10 });
+  const track = soundcloudApi.mapRawTrack({ id: 901, title: 'Blocked' });
+  window.electronAPI = {
+    apiFetch: async () => ({
+      status: 403,
+      body: JSON.stringify({ url: 'https://geo.captcha-delivery.com/captcha/?initialCid=123' }),
+    }),
+  };
+  await assert.rejects(soundcloudApi.toggleLocalLike(track), (err) => {
+    assert.equal(err.status, 403);
+    assert.match(err.message, /CAPTCHA|403/);
+    return true;
+  });
+});

@@ -21,8 +21,8 @@ export const TrackCard: React.FC<TrackCardProps> = ({
   onArtistClick,
 }) => {
   return (
-    <div className="group relative flex flex-col p-2.5 rounded-sc bg-sc-surface hover:bg-sc-hover transition-colors select-none border border-transparent hover:border-sc-border">
-      <div className="relative aspect-square w-full rounded overflow-hidden bg-sc-surface-2 mb-2.5">
+    <div className="group relative flex flex-col p-2.5 rounded-sc bg-sc-surface hover:bg-sc-hover sc-depth-card select-none border border-sc-border hover:border-sc-border-strong">
+      <div className="relative aspect-square w-full rounded overflow-hidden bg-sc-surface-2 mb-2.5 sc-depth-artwork">
         <img
           src={track.artwork || '/favicon.png'}
           alt={track.title}

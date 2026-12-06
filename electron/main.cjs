@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { randomUUID, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
+const { Readable } = require('node:stream');
 const overlayLayout = require('./overlay-layout.json');
 const { usesWayland, mainWindowBounds, centeredWorkAreaBounds } = require('./window-platform.cjs');
 const { writeDownload } = require('./media-download.cjs');
@@ -488,8 +489,17 @@ async function updateNetworkRoute(settings) {
   }
 
   if (appliedProxyConfig !== proxySignature) {
-    await session.defaultSession.setProxy(proxyCfg);
-    if (appliedProxyConfig) await session.defaultSession.closeAllConnections();
+    const loginSession = session.fromPartition(LOGIN_PARTITION);
+    await Promise.all([
+      session.defaultSession.setProxy(proxyCfg),
+      loginSession.setProxy(proxyCfg),
+    ]);
+    if (appliedProxyConfig) {
+      await Promise.all([
+        session.defaultSession.closeAllConnections().catch(() => {}),
+        loginSession.closeAllConnections().catch(() => {}),
+      ]);
+    }
     appliedProxyConfig = proxySignature;
   }
   if (mode !== 'builtin' && builtinBypass.running) await builtinBypass.stop();
@@ -1078,7 +1088,8 @@ handleApp('sc:resolve-pinterest-url', async (event, pinUrl) => {
       },
     });
     if (!res.ok) throw new Error(`Pinterest: HTTP ${res.status}`);
-    const html = (await readLimitedBody(res, 4_000_000)).toString('utf8');
+    const rawHtml = (await readLimitedBody(res, 4_000_000)).toString('utf8');
+    const html = rawHtml.replace(/\\\//g, '/').replace(/\\u002F/gi, '/');
 
     const mp4Matches = [...html.matchAll(/https:\/\/(?:v1\.pinimg\.com|v\.pinimg\.com)[^"'<>\s]+\.mp4/g)].map((m) => m[0]);
     if (mp4Matches.length > 0) {
@@ -1352,8 +1363,8 @@ handleApp('sc:refresh-session', async (_event, staleToken) => {
 function installSessionHeaderHooks(targetSession) {
   if (!targetSession || hookedSessions.has(targetSession)) return;
   hookedSessions.add(targetSession);
-  const filter = { urls: ['*://*.soundcloud.com/*', '*://*.sndcdn.com/*'] };
-  targetSession.webRequest.onHeadersReceived({ urls: ['https://*.sndcdn.com/*'] }, (details, callback) => {
+  const filter = { urls: ['*://*.soundcloud.com/*', '*://*.sndcdn.com/*', '*://*.soundcloud.cloud/*'] };
+  targetSession.webRequest.onHeadersReceived({ urls: ['https://*.sndcdn.com/*', 'https://*.soundcloud.cloud/*'] }, (details, callback) => {
     if (details.webContentsId !== mainWindow?.webContents.id || details.resourceType !== 'xhr') {
       callback({ responseHeaders: details.responseHeaders });
       return;
@@ -1483,15 +1494,28 @@ handleApp('sc:api-fetch', async (event, options) => {
       try { controller.abort(new Error('Request timeout')); } catch {}
     }, timeoutMs);
     const outbound = new Headers(soundcloud ? DEFAULT_HEADERS : {});
+    let hasAuth = false;
     for (const [key, value] of Object.entries(headers)) {
-      if (['accept', 'content-type'].includes(key.toLowerCase()) || (soundcloud && key.toLowerCase() === 'authorization')) {
+      const lower = key.toLowerCase();
+      if (['accept', 'content-type'].includes(lower) || (soundcloud && lower === 'authorization')) {
         outbound.set(key, value);
+        if (lower === 'authorization' && value) hasAuth = true;
       }
     }
-    const res = await raceWithAbort(net.fetch(target.href, {
-      method, headers: outbound, body, credentials: 'omit', redirect: 'error',
-      signal: controller.signal,
-    }), controller.signal);
+    const useLoginSession = soundcloud && hasAuth;
+    const fetcher = useLoginSession ? session.fromPartition(LOGIN_PARTITION) : null;
+    if (fetcher) installSessionHeaderHooks(fetcher);
+    const res = await raceWithAbort(
+      (fetcher ? fetcher.fetch.bind(fetcher) : net.fetch)(target.href, {
+        method,
+        headers: outbound,
+        body,
+        credentials: useLoginSession ? 'include' : 'omit',
+        redirect: 'error',
+        signal: controller.signal,
+      }),
+      controller.signal
+    );
     const data = await readLimitedBody(res, 8 * 1024 * 1024, controller.signal);
     return { ok: res.ok, status: res.status, statusText: res.statusText,
       retryAfter: res.headers.get('Retry-After'), body: data.toString('utf8') };
@@ -1783,8 +1807,54 @@ app.whenReady().then(async () => {
         if (typeof approved !== 'string' || !backgroundExtension.test(approved)) return new Response(null, { status: 404 });
         try {
           if (await fs.promises.realpath(approved) !== approved) return new Response(null, { status: 404 });
-          const range = request.headers.get('Range');
-          return net.fetch(pathToFileURL(approved).href, { headers: range ? { Range: range } : {} });
+          const stat = await fs.promises.stat(approved);
+          const totalSize = stat.size;
+          const ext = path.extname(approved).toLowerCase();
+          const mimeMap = {
+            '.mp4': 'video/mp4',
+            '.m4v': 'video/mp4',
+            '.webm': 'video/webm',
+            '.mov': 'video/quicktime',
+            '.mkv': 'video/x-matroska',
+            '.gif': 'image/gif',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.webp': 'image/webp',
+          };
+          const contentType = mimeMap[ext] || 'application/octet-stream';
+          const rangeHeader = request.headers.get('Range');
+          if (rangeHeader) {
+            const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+            if (!match) {
+              return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${totalSize}` } });
+            }
+            const start = match[1] ? Number(match[1]) : Math.max(0, totalSize - Number(match[2] || 0));
+            const end = match[2] && match[1] ? Math.min(totalSize - 1, Number(match[2])) : totalSize - 1;
+            if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= totalSize || end < start) {
+              return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${totalSize}` } });
+            }
+            const chunkSize = end - start + 1;
+            const stream = Readable.toWeb(fs.createReadStream(approved, { start, end }));
+            return new Response(stream, {
+              status: 206,
+              headers: {
+                'Content-Type': contentType,
+                'Content-Length': String(chunkSize),
+                'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+                'Accept-Ranges': 'bytes',
+              },
+            });
+          }
+          const stream = Readable.toWeb(fs.createReadStream(approved));
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              'Content-Type': contentType,
+              'Content-Length': String(totalSize),
+              'Accept-Ranges': 'bytes',
+            },
+          });
         } catch {
           return new Response(null, { status: 404 });
         }

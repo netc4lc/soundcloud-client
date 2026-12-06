@@ -37,7 +37,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       className={clsx(
         'group flex items-center gap-3 px-3 py-2 rounded-sc transition-all duration-150 select-none text-sm',
         isActive
-          ? 'bg-sc-surface border-l-2 border-sc-accent shadow-sm'
+          ? 'bg-sc-surface border-l-2 border-sc-accent sc-depth-card'
           : 'hover:bg-sc-hover'
       )}
     >
@@ -48,7 +48,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       )}
 
       <div
-        className="relative w-10 h-10 rounded shrink-0 overflow-hidden cursor-pointer bg-sc-surface border border-sc-border shadow-sm group/art"
+        className="relative w-10 h-10 rounded shrink-0 overflow-hidden cursor-pointer bg-sc-surface border border-sc-border sc-depth-artwork group/art"
         onClick={() => onPlay(track)}
       >
         <img

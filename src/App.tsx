@@ -7,6 +7,7 @@ import TrackList from '@/components/TrackList';
 import { MiniPlayer } from '@/components/MiniPlayer';
 import { QueuePanel } from '@/components/QueuePanel';
 import { BackgroundVisualizer } from '@/components/BackgroundVisualizer';
+import { LiveWallpaperCanvas } from '@/components/LiveWallpaperCanvas';
 import LoginModal from '@/components/LoginModal';
 import DownloadsView from '@/components/DownloadsView';
 import ProfileView from '@/components/ProfileView';
@@ -766,11 +767,14 @@ function AppContent() {
     addToast(isNowLiked ? `${t('trackLiked')}: ${title}` : `${t('trackUnliked')}: ${title}`, 'success');
   };
 
-  const handleDownload = (id: number) => {
+  const handleDownload = async (id: number) => {
     const track = soundcloudApi.getTrack(id) || tracks.find((tr) => tr.id === id);
-    if (track) {
-      downloaderService.downloadTrack(track);
-      addToast(`${t('downloading')}: ${track.title}`, 'info');
+    if (!track) return;
+    addToast(`${t('downloading')}: ${track.title}`, 'info');
+    const ok = await downloaderService.downloadTrack(track);
+    if (!ok) {
+      const failed = downloads.find((d) => d.trackId === id && d.status === 'error');
+      if (failed?.error) addToast(failed.error, 'error');
     }
   };
 
@@ -864,16 +868,19 @@ function AppContent() {
     return 'object-cover';
   }, [customBg.fit]);
 
+  const isLivePresetBg = resolvedBgSrc.startsWith('live-preset://');
+  const hasActiveBg = customBg.type !== 'none' && Boolean(resolvedBgSrc);
+
   return (
     <div
       className={`min-h-screen ${
-        customBg.type !== 'none' && resolvedBgSrc ? 'bg-transparent' : 'bg-sc-bg'
+        hasActiveBg ? 'bg-transparent sc-has-custom-bg' : 'bg-sc-bg'
       } text-white flex flex-col relative pb-20`}
     >
-      {customBg.type !== 'none' && resolvedBgSrc && (
+      {hasActiveBg && (
         <div className="sc-bg-layer">
 
-          {customBg.fit === 'contain' && (
+          {!isLivePresetBg && customBg.fit === 'contain' && (
             isBgVideo ? (
               <video
                 src={resolvedBgSrc}
@@ -892,7 +899,14 @@ function AppContent() {
             )
           )}
 
-          {isBgVideo ? (
+          {isLivePresetBg ? (
+            <LiveWallpaperCanvas
+              key={resolvedBgSrc}
+              presetUrl={resolvedBgSrc}
+              blur={customBg.blur}
+              className="w-full h-full"
+            />
+          ) : isBgVideo ? (
             <video
               key={resolvedBgSrc}
               src={resolvedBgSrc}
@@ -925,8 +939,8 @@ function AppContent() {
           )}
 
           <div
-            className="absolute inset-0 bg-[#0c0c0e] pointer-events-none transition-opacity duration-200"
-            style={{ opacity: customBg.opacity / 100 }}
+            className="absolute inset-0 bg-[#0a0a0d] pointer-events-none transition-opacity duration-200"
+            style={{ opacity: (customBg.opacity / 100) * 0.85 }}
           />
         </div>
       )}

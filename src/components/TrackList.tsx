@@ -90,8 +90,8 @@ export default function TrackList({
           return (
             <div
               key={track.id}
-              className={`group ${trackColumns} rounded-sc py-2.5 transition-colors hover:bg-sc-hover select-none ${
-                isCurrent ? 'bg-sc-surface-2' : ''
+              className={`group ${trackColumns} rounded-sc py-2.5 transition-all hover:bg-sc-hover select-none ${
+                isCurrent ? 'bg-sc-surface-2 border border-sc-border-strong sc-depth-card' : 'hover:shadow-sc-card'
               }`}
             >
               <button
@@ -112,7 +112,7 @@ export default function TrackList({
                 <img
                   src={track.artwork}
                   alt={track.title}
-                  className="h-10 w-10 rounded-sc object-cover border border-sc-border shrink-0"
+                  className="h-10 w-10 rounded-sc object-cover border border-sc-border shrink-0 sc-depth-artwork"
                   loading="lazy"
                 />
                 <div className="min-w-0 flex-1">

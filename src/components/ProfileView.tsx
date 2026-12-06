@@ -134,7 +134,7 @@ export default function ProfileView({
 
   return (
     <div className="p-8 max-w-6xl mx-auto pb-32">
-      <div className="relative rounded-sc-card overflow-hidden border border-sc-border bg-sc-surface shadow-2xl mb-8">
+      <div className="relative rounded-sc-card overflow-hidden border border-sc-border-strong bg-sc-surface sc-depth-hero mb-8">
         <div className="absolute inset-0 h-52 md:h-60 bg-gradient-to-r from-sc-surface to-sc-surface-2 overflow-hidden pointer-events-none">
           {banner ? (
             <img

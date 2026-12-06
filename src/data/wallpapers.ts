@@ -29,7 +29,68 @@ const makeUhd = (
   };
 };
 
-export const LIVE_WALLPAPERS: WallpaperItem[] = [];
+export const LIVE_WALLPAPERS: WallpaperItem[] = [
+  {
+    id: 'live-aurora-horizon',
+    name: 'Aurora Horizon Loop',
+    category: 'Synthwave',
+    type: 'video',
+    url: 'live-preset://aurora-horizon',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+  {
+    id: 'live-cyber-rain',
+    name: 'Cyber Neon Rain',
+    category: 'Cyberpunk',
+    type: 'video',
+    url: 'live-preset://cyber-rain',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+  {
+    id: 'live-neon-grid',
+    name: 'Synthwave Horizon Grid',
+    category: 'Synthwave',
+    type: 'video',
+    url: 'live-preset://neon-grid',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+  {
+    id: 'live-obsidian-waves',
+    name: 'Obsidian Silk Depth',
+    category: 'Dark & Minimal',
+    type: 'video',
+    url: 'live-preset://obsidian-waves',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+  {
+    id: 'live-cosmic-warp',
+    name: 'Cosmic Starfield Warp',
+    category: 'Cosmic & Space',
+    type: 'video',
+    url: 'live-preset://cosmic-warp',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+  {
+    id: 'live-lofi-bokeh',
+    name: 'Lo-Fi Midnight Bokeh',
+    category: 'Anime & Lo-Fi',
+    type: 'video',
+    url: 'live-preset://lofi-bokeh',
+    thumbnail: '',
+    resolution: '60 FPS LIVE',
+    author: 'SoundCloud Motion',
+  },
+];
 
 export const STATIC_WALLPAPERS: WallpaperItem[] = [
   makeUhd('uhd-city-1', 'Tokyo Shinjuku Rain Night', 'Cyberpunk', 'photo-1542051841857-5f90071e7989'),

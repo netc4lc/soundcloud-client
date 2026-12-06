@@ -173,12 +173,12 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
         {t('backToPlaylists')}
       </button>
 
-      <div className="flex flex-col md:flex-row gap-6 items-center md:items-end rounded-sc-modal sc-glass border border-sc-border bg-sc-surface p-6 shadow-2xl">
+      <div className="flex flex-col md:flex-row gap-6 items-center md:items-end rounded-sc-modal sc-glass border border-sc-border-strong bg-sc-surface p-6 sc-depth-hero">
         {playlist.artwork ? (
           <img
             src={playlist.artwork}
             alt={playlist.title}
-            className="h-44 w-44 rounded-sc object-cover border border-sc-border shadow-2xl shrink-0"
+            className="h-44 w-44 rounded-sc object-cover border border-sc-border-strong sc-depth-artwork shrink-0"
           />
         ) : (
           <div className="h-44 w-44 rounded-sc bg-sc-bg border border-sc-border flex items-center justify-center text-sc-text-secondary shrink-0">

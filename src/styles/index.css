@@ -16,6 +16,13 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+body:not(.overlay-mode) {
+  background-image:
+    radial-gradient(120% 70% at 50% -15%, color-mix(in srgb, var(--sc-accent) 8%, transparent), transparent 56%),
+    radial-gradient(100% 60% at 50% 115%, rgba(0, 0, 0, 0.65), transparent 65%);
+  background-attachment: fixed;
+}
+
 body.overlay-mode,
 html.overlay-mode {
   background: transparent !important;
@@ -43,11 +50,57 @@ html.overlay-mode {
 .sc-solid-surface {
   background-color: var(--sc-surface);
   border: 1px solid var(--sc-border);
+  box-shadow: var(--sc-shadow-card);
 }
 
 .sc-glass {
-  background-color: var(--sc-surface);
-  border: 1px solid var(--sc-border);
+  background-color: color-mix(in srgb, var(--sc-surface) 92%, #070709);
+  border: 1px solid var(--sc-border-strong);
+  box-shadow: var(--sc-shadow-glass);
+}
+
+.sc-depth-card {
+  box-shadow: var(--sc-shadow-card);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, border-color 200ms ease, background-color 200ms ease;
+}
+
+.sc-depth-card:hover {
+  box-shadow: var(--sc-shadow-card-hover);
+}
+
+.sc-depth-hero {
+  box-shadow: var(--sc-shadow-hero);
+}
+
+.sc-depth-well {
+  box-shadow: var(--sc-shadow-well);
+}
+
+.sc-depth-popover {
+  box-shadow: var(--sc-shadow-glass);
+}
+
+.sc-depth-artwork {
+  box-shadow: var(--sc-shadow-artwork);
+}
+
+.sc-depth-accent {
+  box-shadow: var(--sc-accent-glow);
+}
+
+/* Frosted translucency when a user wallpaper is active so artwork blends seamlessly beneath elevated panels */
+.sc-has-custom-bg .bg-sc-surface,
+.sc-has-custom-bg .bg-sc-surface\/90,
+.sc-has-custom-bg .bg-sc-surface\/80 {
+  background-color: color-mix(in srgb, var(--sc-surface) 74%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.sc-has-custom-bg .bg-sc-surface-2,
+.sc-has-custom-bg .bg-sc-surface-2\/70,
+.sc-has-custom-bg .bg-sc-surface-2\/60 {
+  background-color: color-mix(in srgb, var(--sc-surface-2) 72%, transparent) !important;
+  backdrop-filter: blur(14px);
 }
 
 .sc-bg-layer {

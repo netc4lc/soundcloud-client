@@ -10,21 +10,28 @@ function isSoundCloudMedia(value) {
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
-      /(^|\.)(soundcloud\.com|sndcdn\.com)$/.test(url.hostname);
+      /(^|\.)(soundcloud\.com|soundcloud\.cloud|sndcdn\.com)$/.test(url.hostname);
   } catch {
     return false;
   }
 }
 
+const MEDIA_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'Origin': 'https://soundcloud.com',
+  'Referer': 'https://soundcloud.com/',
+};
+
 async function getMedia(fetch, initialUrl, signal, range) {
   let url = initialUrl;
   for (let hop = 0; hop < 6; hop++) {
     if (!isSoundCloudMedia(url)) throw new Error('Unsupported SoundCloud media URL');
+    const headers = range ? { ...MEDIA_HEADERS, Range: `bytes=${range.start}-${range.end}` } : MEDIA_HEADERS;
     const response = await fetch(url, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       redirect: 'manual',
       credentials: 'omit',
-      headers: range ? { Range: `bytes=${range.start}-${range.end}` } : {},
+      headers,
     });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('Location');

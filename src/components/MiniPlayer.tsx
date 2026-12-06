@@ -165,11 +165,11 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
   ];
 
   return (
-    <div className="sc-slide-up fixed bottom-0 left-0 right-0 z-40 flex h-[74px] items-center gap-4 border-t border-sc-border bg-sc-bg/95 backdrop-blur-xl px-5 select-none transition-colors shadow-2xl">
+    <div className="sc-slide-up fixed bottom-0 left-0 right-0 z-40 flex h-[74px] items-center gap-4 border-t border-sc-border-strong bg-sc-bg/95 backdrop-blur-xl px-5 select-none transition-colors shadow-sc-bar-bottom">
 
       <div className="flex w-72 shrink-0 items-center gap-3 overflow-hidden">
         <div
-          className={`relative h-12 w-12 shrink-0 rounded-sc overflow-hidden bg-sc-surface border border-sc-border cursor-pointer group shadow-md transition-shadow duration-300 ${
+          className={`relative h-12 w-12 shrink-0 rounded-sc overflow-hidden bg-sc-surface border border-sc-border cursor-pointer group sc-depth-artwork transition-shadow duration-300 ${
             isPlaying && !isBuffering ? 'sc-artwork-pulse' : ''
           }`}
           onClick={onTrackTitleClick}
@@ -268,7 +268,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </button>
           <button
             onClick={onPlayPause}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-sc-accent text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all duration-150 active:scale-95 shadow-md shadow-sc-accent/30 shrink-0"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-sc-accent text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all duration-150 active:scale-95 sc-depth-accent shrink-0"
             title={isPlaying ? t('pause') : t('play')}
           >
             {isBuffering ? (
@@ -342,7 +342,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </button>
 
           {eqOpen && (
-            <div className="absolute bottom-12 right-0 w-52 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute bottom-12 right-0 w-52 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 sc-depth-popover z-50 animate-in fade-in zoom-in-95 duration-100">
               <p className="text-[11px] font-bold text-white mb-2 px-2.5 pt-1 uppercase tracking-wider">{t('equalizerPresets')}</p>
               <div className="space-y-1">
                 {eqPresets.map((p) => {
@@ -391,7 +391,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </button>
 
           {speedOpen && (
-            <div className="absolute bottom-12 right-0 w-32 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute bottom-12 right-0 w-32 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 sc-depth-popover z-50 animate-in fade-in zoom-in-95 duration-100">
               <p className="text-[10px] font-bold text-white mb-1.5 px-2 uppercase tracking-wider">{t('speed')}</p>
               <div className="space-y-0.5">
                 {speeds.map((s) => (
@@ -434,7 +434,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
           </button>
 
           {timerOpen && (
-            <div className="absolute bottom-12 right-0 w-40 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+            <div className="absolute bottom-12 right-0 w-40 rounded-sc-card border border-sc-border-strong bg-sc-surface/95 backdrop-blur-2xl p-2 sc-depth-popover z-50 animate-in fade-in zoom-in-95 duration-100">
               <p className="text-[10px] font-bold text-white mb-1.5 px-2 uppercase tracking-wider">{t('sleepTimer')}</p>
               <div className="space-y-0.5">
                 {timers.map((timerItem, idx) => (

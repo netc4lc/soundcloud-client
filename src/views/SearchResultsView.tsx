@@ -230,9 +230,9 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
                       if (onSelectPlaylist) onSelectPlaylist(pl);
                       else navigate(`/playlist/${pl.id}`, { state: { playlist: pl } });
                     }}
-                    className="group cursor-pointer rounded-sc-card border border-sc-border bg-sc-surface/80 p-3 hover:border-sc-accent/50 hover:bg-sc-hover transition-all"
+                    className="group cursor-pointer rounded-sc-card border border-sc-border bg-sc-surface/90 p-3 hover:border-sc-accent/50 hover:bg-sc-hover hover:-translate-y-0.5 sc-depth-card"
                   >
-                    <div className="relative aspect-square rounded-sc overflow-hidden bg-sc-bg mb-2.5 border border-sc-border">
+                    <div className="relative aspect-square rounded-sc overflow-hidden bg-sc-bg mb-2.5 border border-sc-border sc-depth-artwork">
                       {pl.artwork ? (
                         <img src={pl.artwork} alt={pl.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                       ) : (

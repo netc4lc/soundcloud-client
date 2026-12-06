@@ -176,9 +176,9 @@ export const TrackPageView: React.FC<TrackPageViewProps> = ({
         <span>{t('backToTracks')}</span>
       </button>
 
-      <div className="relative rounded-sc-card overflow-hidden bg-sc-surface border border-sc-border p-6 shadow-xl">
+      <div className="relative rounded-sc-card overflow-hidden bg-sc-surface border border-sc-border-strong p-6 sc-depth-hero">
         <div className="flex flex-col md:flex-row gap-6 items-start">
-          <div className="relative w-44 h-44 rounded-sc overflow-hidden shrink-0 bg-sc-surface-2 shadow-2xl border border-sc-border">
+          <div className="relative w-44 h-44 rounded-sc overflow-hidden shrink-0 bg-sc-surface-2 sc-depth-artwork border border-sc-border-strong">
             <img
               src={track.artwork || '/favicon.png'}
               alt={track.title}

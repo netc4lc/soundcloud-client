@@ -9,8 +9,8 @@ const isTrustedApiUrl = (url: URL) =>
   (url.origin === API_ORIGIN || /^api(?:-[a-z0-9]+)?\.soundcloud\.com$/.test(url.hostname));
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, public readonly retryAfter?: string | null) {
-    super(`SoundCloud: HTTP ${status}`);
+  constructor(public readonly status: number, public readonly retryAfter?: string | null, message?: string) {
+    super(message || `SoundCloud: HTTP ${status}`);
   }
 }
 
@@ -359,10 +359,28 @@ export class SoundCloudApi {
 
   private async mutate(path: string, method: string, body?: object): Promise<Response> {
     try {
-      return this.requireOk(await this.fetchWithRetry(this.buildUrl(path), {
+      const response = await this.fetchWithRetry(this.buildUrl(path), {
         method,
         ...(body && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
-      }));
+      });
+      if (!response.ok) {
+        if (response.status === 403) {
+          let payload = '';
+          try { payload = await response.clone().text(); } catch {}
+          if (/captcha|geo\.captcha-delivery\.com/i.test(payload)) {
+            const isRu = typeof localStorage !== 'undefined' && localStorage.getItem('sc_language') !== 'en';
+            throw new ApiError(
+              403,
+              response.headers.get('Retry-After'),
+              isRu
+                ? 'SoundCloud запросил CAPTCHA-проверку (HTTP 403) для этого действия с текущего IP/прокси'
+                : 'SoundCloud required a CAPTCHA verification (HTTP 403) for this action on the current IP/proxy'
+            );
+          }
+        }
+        throw new ApiError(response.status, response.headers.get('Retry-After'));
+      }
+      return response;
     } catch (error) {
       if (!(error instanceof ApiError && error.status === RATE_LIMIT_STATUS)) {
         this.notifyNetworkError(error instanceof Error ? error.message : 'Could not update SoundCloud');

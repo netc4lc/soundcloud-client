@@ -149,9 +149,9 @@ export default function LibraryView({
   const renderPlaylistCard = (playlist: Playlist) => (
     <div
       key={playlist.id}
-      className="group relative rounded-sc border border-sc-border bg-sc-surface p-3.5 shadow-lg transition-all hover:-translate-y-1 hover:border-sc-accent hover:bg-sc-hover"
+      className="group relative rounded-sc border border-sc-border bg-sc-surface p-3.5 sc-depth-card hover:-translate-y-1 hover:border-sc-accent hover:bg-sc-hover"
     >
-      <div className="relative mb-3 aspect-square overflow-hidden rounded-sc border border-sc-border">
+      <div className="relative mb-3 aspect-square overflow-hidden rounded-sc border border-sc-border sc-depth-artwork">
         <img
           src={playlist.artwork || undefined}
           alt=""

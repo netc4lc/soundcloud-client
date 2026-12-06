@@ -293,9 +293,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
             return (
               <div
                 key={item.id}
-                className={`rounded-sc-card border p-4 transition-all ${
+                className={`rounded-sc-card border p-4 sc-depth-card ${
                   isActive
-                    ? 'bg-sc-surface border-sc-accent/50 shadow-lg'
+                    ? 'bg-sc-surface border-sc-accent/50'
                     : 'bg-sc-surface/90 border-sc-border hover:border-sc-border-strong'
                 }`}
               >

@@ -24,9 +24,9 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variants = {
     primary:
-      'bg-sc-accent hover:bg-sc-accent-hover active:bg-sc-accent-active text-sc-text-on-accent shadow-sm',
+      'bg-sc-accent hover:bg-sc-accent-hover active:bg-sc-accent-active text-sc-text-on-accent sc-depth-accent',
     secondary:
-      'bg-sc-surface-2 hover:bg-sc-hover active:bg-sc-surface-3 text-white border border-sc-border',
+      'bg-sc-surface-2 hover:bg-sc-hover active:bg-sc-surface-3 text-white border border-sc-border sc-depth-card',
     ghost:
       'bg-transparent hover:bg-sc-hover text-sc-text-secondary hover:text-white',
     danger:

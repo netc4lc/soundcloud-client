@@ -162,7 +162,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
         event.preventDefault();
         if (!required) onClose();
       }}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-sc-card border border-sc-border-strong bg-sc-surface p-6 text-white shadow-2xl backdrop:bg-black/70 sm:p-8"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-sc-card border border-sc-border-strong bg-sc-surface p-6 text-white sc-depth-popover backdrop:bg-black/75 sm:p-8"
     >
       {!required && (
         <IconButton

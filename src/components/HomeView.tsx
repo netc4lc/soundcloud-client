@@ -388,7 +388,7 @@ export default function HomeView({
       </div>
 
       {heroTrack && (
-        <div className="relative rounded-sc-card overflow-hidden border border-sc-border bg-sc-surface p-6 md:p-7 shadow-xl">
+        <div className="relative rounded-sc-card overflow-hidden border border-sc-border-strong bg-sc-surface p-6 md:p-7 sc-depth-hero">
           <div
             className="absolute inset-0 opacity-20 bg-cover bg-center filter blur-3xl pointer-events-none"
             style={{ backgroundImage: `url(${heroTrack.artwork})` }}
@@ -401,7 +401,7 @@ export default function HomeView({
                 <img
                   src={heroTrack.artwork}
                   alt={heroTrack.title}
-                  className="w-36 h-36 md:w-40 md:h-40 rounded-sc object-cover border border-sc-border shadow-2xl"
+                  className="w-36 h-36 md:w-40 md:h-40 rounded-sc object-cover border border-sc-border-strong sc-depth-artwork"
                 />
                 <button
                   onClick={() => onTrackPlay(heroTrack, charts.length > 0 ? charts : [heroTrack])}
@@ -508,9 +508,9 @@ export default function HomeView({
               return (
                 <div
                   key={item.id}
-                  className="group w-44 min-w-[176px] flex flex-col justify-between rounded-sc border border-sc-border bg-sc-surface p-2.5 transition-all hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5 shadow-md"
+                  className="group w-44 min-w-[176px] flex flex-col justify-between rounded-sc border border-sc-border bg-sc-surface p-2.5 sc-depth-card hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5"
                 >
-                  <div className="relative aspect-square rounded-sc overflow-hidden mb-2 border border-sc-border bg-sc-bg">
+                  <div className="relative aspect-square rounded-sc overflow-hidden mb-2 border border-sc-border bg-sc-bg sc-depth-artwork">
                     {item.artwork ? (
                       <img
                         src={item.artwork}
@@ -645,7 +645,7 @@ export default function HomeView({
             return (
               <div
                 key={track.id}
-                className={`flex items-center gap-3 rounded-sc border border-sc-border bg-sc-surface p-2.5 transition-all hover:border-sc-border-strong hover:bg-sc-hover ${
+                className={`flex items-center gap-3 rounded-sc border border-sc-border bg-sc-surface p-2.5 sc-depth-card hover:border-sc-border-strong hover:bg-sc-hover ${
                   isCurrent ? 'border-sc-accent bg-sc-surface-2' : ''
                 }`}
               >

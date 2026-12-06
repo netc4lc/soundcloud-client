@@ -213,7 +213,7 @@ export default function Header({
       className={`sticky top-0 z-40 flex h-14 w-full max-w-full items-center ${isMac ? 'pl-[78px] pr-3' : 'pl-3 pr-0'} select-none transition-colors`}
       style={{ WebkitAppRegion: 'drag' } as any}
     >
-      <div className="pointer-events-none absolute inset-0 bg-sc-bg/95 backdrop-blur-md border-b border-sc-border -z-10" />
+      <div className="pointer-events-none absolute inset-0 bg-sc-bg/95 backdrop-blur-md border-b border-sc-border shadow-sc-bar-top -z-10" />
       <div className="flex flex-1 min-w-0 items-center gap-2 pr-2">
 
       <div
@@ -261,7 +261,7 @@ export default function Header({
             className={({ isActive }) =>
               `rounded-full px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all duration-150 ${
                 isActive
-                  ? 'text-white bg-sc-surface border border-sc-border-strong shadow-sm'
+                  ? 'text-white bg-sc-surface border border-sc-border-strong sc-depth-card'
                   : 'text-sc-text-secondary hover:text-white hover:bg-sc-hover'
               }`
             }
@@ -287,7 +287,7 @@ export default function Header({
           onChange={(e) => setSearchInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={t('searchPlaceholder')}
-          className="w-full rounded-full border border-sc-border bg-sc-surface py-1.5 pl-8 pr-8 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:bg-sc-surface-2 focus:outline-none transition-all shadow-sm"
+          className="w-full rounded-full border border-sc-border bg-sc-bg-elevated py-1.5 pl-8 pr-8 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:bg-sc-surface focus:outline-none transition-all sc-depth-well"
         />
         {searchInput && (
           <button
@@ -300,7 +300,7 @@ export default function Header({
 
         {searchFocused && recentSearches.length > 0 && (
           <div
-            className="absolute left-0 top-full mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50"
+            className="absolute left-0 top-full mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 sc-depth-popover z-50"
             style={{ WebkitAppRegion: 'no-drag' } as any}
           >
             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-sc-text-tertiary">
@@ -435,7 +435,7 @@ export default function Header({
                   onClick={() => setDropdownOpen(false)}
                 />
                 <div
-                  className="absolute right-0 top-full mt-2 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100"
+                  className="absolute right-0 top-full mt-2 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 sc-depth-popover z-50 animate-in fade-in zoom-in-95 duration-100"
                   style={{ WebkitAppRegion: 'no-drag' } as any}
                 >
                   <button

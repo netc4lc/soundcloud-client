@@ -43,6 +43,13 @@ export default {
       boxShadow: {
         'sc-glass': 'var(--sc-shadow-glass)',
         'sc-glow': 'var(--sc-accent-glow)',
+        'sc-card': 'var(--sc-shadow-card)',
+        'sc-card-hover': 'var(--sc-shadow-card-hover)',
+        'sc-hero': 'var(--sc-shadow-hero)',
+        'sc-well': 'var(--sc-shadow-well)',
+        'sc-artwork': 'var(--sc-shadow-artwork)',
+        'sc-bar-top': 'var(--sc-shadow-bar-top)',
+        'sc-bar-bottom': 'var(--sc-shadow-bar-bottom)',
       },
       animation: {
         'marquee': 'marquee 15s linear infinite',
