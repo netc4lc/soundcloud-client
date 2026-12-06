@@ -126,8 +126,12 @@ export default function LibraryView({
       });
     });
 
-    const unsubAuth = authService.subscribe(() => {
-      void reloadData(true, true);
+    let lastToken = authService.getOAuthToken();
+    const unsubAuth = authService.subscribe((next) => {
+      if (next.oauthToken !== lastToken) {
+        lastToken = next.oauthToken;
+        void reloadData(true, true);
+      }
     });
 
     const interval = setInterval(() => {

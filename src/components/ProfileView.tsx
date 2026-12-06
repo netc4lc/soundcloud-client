@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UserProfile, Track, Playlist } from '@/types';
 import { soundcloudApi } from '@/services/api';
@@ -40,19 +40,22 @@ export default function ProfileView({
   const [userAlbums, setUserAlbums] = useState<Playlist[]>([]);
   const [userPlaylists, setUserPlaylists] = useState<Playlist[]>([]);
   const [loading, setLoading] = useState(false);
+  const inFlightRef = useRef(false);
 
   useEffect(() => {
     setProfileUser(user);
   }, [user]);
 
-  const loadProfileData = useCallback(async (isMountedCheck: () => boolean = () => true) => {
+  const loadProfileData = useCallback(async (isMountedCheck: () => boolean = () => true, forceUserFetch = false) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     try {
       await authService.whenReady();
       if (!isMountedCheck()) return;
 
       let activeUser = user ?? authService.getSession().user ?? null;
-      if (authService.isAuthenticated() && (!activeUser || !activeUser.header_image_url)) {
+      if (authService.isAuthenticated() && (!activeUser || forceUserFetch)) {
         const fresh = await soundcloudApi.getCurrentUser();
         if (isMountedCheck() && fresh) {
           activeUser = fresh;
@@ -87,12 +90,14 @@ export default function ProfileView({
       }
     } catch {
     } finally {
+      inFlightRef.current = false;
       if (isMountedCheck()) setLoading(false);
     }
   }, [user?.id]);
 
   useEffect(() => {
     let isMounted = true;
+    let lastToken = authService.getOAuthToken();
     void loadProfileData(() => isMounted);
 
     const unsub = soundcloudApi.subscribeLikes((trackId, isLiked) => {
@@ -109,8 +114,11 @@ export default function ProfileView({
       });
     });
 
-    const unsubAuth = authService.subscribe(() => {
-      void loadProfileData(() => isMounted);
+    const unsubAuth = authService.subscribe((next) => {
+      if (next.oauthToken !== lastToken) {
+        lastToken = next.oauthToken;
+        void loadProfileData(() => isMounted);
+      }
     });
 
     return () => {
@@ -219,9 +227,10 @@ export default function ProfileView({
               </button>
             )}
             <button
-              onClick={() => void loadProfileData()}
+              onClick={() => void loadProfileData(() => true, true)}
               disabled={loading}
-              className="flex items-center gap-1.5 rounded-sc border border-sc-border bg-sc-surface px-3 py-2 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
+              className="flex items-center justify-center rounded-sc border border-sc-border bg-sc-surface px-3 py-2 text-xs font-semibold text-sc-text-secondary hover:text-white hover:bg-sc-hover hover:border-sc-border-strong transition-colors cursor-pointer disabled:opacity-60 sc-depth-card"
+              title={t('refreshStream')}
             >
               <RefreshCw size={13} className={loading ? 'animate-spin text-sc-accent' : ''} />
             </button>

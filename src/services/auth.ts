@@ -190,7 +190,7 @@ export class AuthService {
         if (window.electronAPI?.getClientId) {
           const freshId = await window.electronAPI.getClientId(force);
           if (freshId && typeof freshId === 'string' && freshId.length === 32) {
-            if (this.session && this.session === session) {
+            if (this.session && this.session === session && this.session.clientId !== freshId) {
               this.session.clientId = freshId;
               this.persistSession();
             }
@@ -239,6 +239,11 @@ export class AuthService {
     if (!this.session) {
       this.session = { oauthToken: '', clientId: DEFAULT_CLIENT_ID };
     }
+    try {
+      if (this.session.user && JSON.stringify(this.session.user) === JSON.stringify(user)) {
+        return;
+      }
+    } catch {}
     this.session.user = user;
     this.persistSession();
   }

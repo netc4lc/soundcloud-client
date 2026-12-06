@@ -145,7 +145,7 @@ function CarouselRow({
 
       <div
         ref={containerRef}
-        className="flex items-stretch gap-4 overflow-x-auto no-scrollbar scroll-smooth py-1 px-0.5"
+        className="flex items-stretch gap-4 overflow-x-auto no-scrollbar scroll-smooth pt-3 pb-10 -mb-7 px-6 -mx-6"
       >
         {children}
       </div>
@@ -287,8 +287,12 @@ export default function HomeView({
       );
     });
 
-    const unsubAuth = authService.subscribe(() => {
-      void loadAllData(false, true);
+    let lastToken = authService.getOAuthToken();
+    const unsubAuth = authService.subscribe((next) => {
+      if (next.oauthToken !== lastToken) {
+        lastToken = next.oauthToken;
+        void loadAllData(false, true);
+      }
     });
 
     const unsubResume = window.electronAPI?.onAppResumed?.(() => {
@@ -508,9 +512,9 @@ export default function HomeView({
               return (
                 <div
                   key={item.id}
-                  className="group w-44 min-w-[176px] flex flex-col justify-between rounded-sc border border-sc-border bg-sc-surface p-2.5 sc-depth-card hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5"
+                  className="group w-44 min-w-[176px] flex flex-col justify-between rounded-sc-card border border-sc-border bg-sc-surface p-2.5 sc-depth-card hover:border-sc-accent hover:bg-sc-hover hover:-translate-y-0.5"
                 >
-                  <div className="relative aspect-square rounded-sc overflow-hidden mb-2 border border-sc-border bg-sc-bg sc-depth-artwork">
+                  <div className="relative aspect-square rounded-[10px] overflow-hidden mb-2 border border-sc-border bg-sc-bg sc-depth-artwork">
                     {item.artwork ? (
                       <img
                         src={item.artwork}

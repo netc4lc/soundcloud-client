@@ -165,8 +165,12 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
     const unsubLikes = soundcloudApi.subscribeLikes((trackId, isLiked) => {
       setTracks((prev) => prev.map((tr) => (tr.id === trackId ? { ...tr, liked: isLiked } : tr)));
     });
-    const unsubAuth = authService.subscribe(() => {
-      void loadArtistData(controller.signal);
+    let lastToken = authService.getOAuthToken();
+    const unsubAuth = authService.subscribe((next) => {
+      if (next.oauthToken !== lastToken) {
+        lastToken = next.oauthToken;
+        void loadArtistData(controller.signal);
+      }
     });
 
     return () => {

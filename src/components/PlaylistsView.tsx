@@ -63,8 +63,12 @@ export default function PlaylistsView({
     };
     window.addEventListener('focus', onFocus);
 
-    const unsubAuth = authService.subscribe(() => {
-      void fetchPlaylists(true, true);
+    let lastToken = authService.getOAuthToken();
+    const unsubAuth = authService.subscribe((next) => {
+      if (next.oauthToken !== lastToken) {
+        lastToken = next.oauthToken;
+        void fetchPlaylists(true, true);
+      }
     });
 
     return () => {
