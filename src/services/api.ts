@@ -52,6 +52,10 @@ export class SoundCloudApi {
   private lastRouteSignature = '';
   private lastNetworkErrorAt = 0;
   private routeRefreshPromise: Promise<void> | null = null;
+  private activeNetworkRequests = 0;
+  private readonly maxConcurrentNetworkRequests = 12;
+  private networkWaitQueue: Array<() => void> = [];
+  private playlistFallbackCache = new Map<string, Playlist>();
 
   private constructor() {
     authService.subscribe(({ oauthToken }) => {
@@ -73,6 +77,7 @@ export class SoundCloudApi {
   public invalidateNetworkCaches(): void {
     this.cacheGeneration++;
     this.responseCache.clear();
+    this.playlistFallbackCache.clear();
     this.streamUrlCache.clear();
     for (const track of this.trackRegistry.values()) {
       delete (track as any).streamUrl;
@@ -152,6 +157,62 @@ export class SoundCloudApi {
     this.responseCache.set(key, { data, expiresAt: Date.now() + ttlMs });
   }
 
+  private acquireQueuedNetworkSlot(signal?: AbortSignal): Promise<() => void> {
+    signal?.throwIfAborted();
+    return new Promise<() => void>((resolve, reject) => {
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        this.releaseNetworkSlot();
+      };
+      const entry = () => {
+        signal?.removeEventListener('abort', onAbort);
+        if (signal?.aborted) {
+          release();
+          reject(signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        resolve(release);
+      };
+      const onAbort = () => {
+        const idx = this.networkWaitQueue.indexOf(entry);
+        if (idx !== -1) this.networkWaitQueue.splice(idx, 1);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.networkWaitQueue.push(entry);
+    });
+  }
+
+  private releaseNetworkSlot(): void {
+    const next = this.networkWaitQueue.shift();
+    if (next) {
+      // Keep activeNetworkRequests reserved across handoff so queued burst traffic stays <= limit.
+      next();
+      return;
+    }
+    this.activeNetworkRequests = Math.max(0, this.activeNetworkRequests - 1);
+  }
+
+  private async runWithNetworkSlot<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.activeNetworkRequests < this.maxConcurrentNetworkRequests && this.networkWaitQueue.length === 0) {
+      this.activeNetworkRequests++;
+      try {
+        return await task();
+      } finally {
+        this.releaseNetworkSlot();
+      }
+    }
+    const release = await this.acquireQueuedNetworkSlot(signal);
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  }
+
   private async fetchViaMainBridge(url: string, init: RequestInit, headers: Headers): Promise<Response> {
     const bridge = window.electronAPI!;
     const requestId = crypto.randomUUID();
@@ -198,16 +259,16 @@ export class SoundCloudApi {
       if (blocked) return blocked;
 
       try {
-        let response: Response;
-        if (typeof window !== 'undefined' && window.electronAPI?.apiFetch) {
-          response = await this.fetchViaMainBridge(target.href, init, headers);
-        } else {
+        const response = await this.runWithNetworkSlot(async () => {
+          if (typeof window !== 'undefined' && window.electronAPI?.apiFetch) {
+            return await this.fetchViaMainBridge(target.href, init, headers);
+          }
           const timeout = AbortSignal.timeout(10000);
           const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
           const streamed = await fetch(target.href, { ...init, signal, headers, redirect: 'error' });
           const body = [204, 205, 304].includes(streamed.status) || init.method === 'HEAD' ? null : await streamed.text();
-          response = new Response(body, { status: streamed.status, headers: streamed.headers });
-        }
+          return new Response(body, { status: streamed.status, headers: streamed.headers });
+        }, init.signal ?? undefined);
         init.signal?.throwIfAborted();
         if (!droppedExpiredAuth && account !== authService.getOAuthToken()) throw new DOMException('Account changed', 'AbortError');
         if (response.status === RATE_LIMIT_STATUS) return this.recordRateLimit(target.origin, response);
@@ -1073,18 +1134,22 @@ export class SoundCloudApi {
       p.set_type === 'album' ||
       p.playlist_type === 'album'
     );
-    const artistName = p.user?.username === 'New!'
-      ? 'SoundCloud Curated'
+    const rawId = String(p.id || p.urn || '');
+    const isSystemPlaylist = rawId.startsWith('soundcloud:system-playlists:') ||
+      String(p.user?.username || '') === 'New!' ||
+      Number(p.user?.id) === 193;
+    const artistName = isSystemPlaylist
+      ? (options?.fallbackArtist || 'SoundCloud Curated')
       : (p.user?.username || options?.fallbackArtist || 'SoundCloud');
     const artwork = p.artwork_url
       ? p.artwork_url.replace('-large', '-t500x500')
       : mappedTracks[0]?.artwork || (p.user?.avatar_url ? p.user.avatar_url.replace('-large', '-t500x500') : '');
 
-    return {
+    const playlist: Playlist = {
       id: p.id,
       title: p.title || 'SoundCloud Playlist',
       artist: artistName,
-      artistId: p.user?.id,
+      artistId: isSystemPlaylist ? undefined : p.user?.id,
       artwork,
       updatedDaysAgo: this.daysAgo(p.last_modified || p.created_at),
       created_at: p.created_at,
@@ -1095,6 +1160,14 @@ export class SoundCloudApi {
       permalink_url: p.permalink_url,
       tracks: mappedTracks,
     };
+    if (playlist.id !== undefined && playlist.tracks.length > 0) {
+      if (this.playlistFallbackCache.size >= 128) {
+        const oldest = this.playlistFallbackCache.keys().next().value;
+        if (oldest !== undefined) this.playlistFallbackCache.delete(oldest);
+      }
+      this.playlistFallbackCache.set(String(playlist.id), playlist);
+    }
+    return playlist;
   }
 
   private normalizeTitleKey(title: string): string {
@@ -1160,19 +1233,21 @@ export class SoundCloudApi {
         endpoint = `/playlists/${encodeURIComponent(idStr)}`;
       }
       const res = await this.fetchWithRetry(this.buildUrl(endpoint));
-      if (!res.ok) return null;
+      if (!res.ok) return this.playlistFallbackCache.get(idStr) ?? null;
       const p = await res.json();
       const resolvedTracks = await this.resolvePlaylistTracks(p.tracks || p.collection || []);
       const mapped = this.mapRawPlaylist(p, { fallbackArtist: 'SoundCloud Curated' });
-      const fallbackArtwork = resolvedTracks[0]?.artwork || '';
+      const cachedFallback = this.playlistFallbackCache.get(idStr);
+      const finalTracks = resolvedTracks.length > 0 ? resolvedTracks : (cachedFallback?.tracks ?? []);
+      const fallbackArtwork = finalTracks[0]?.artwork || cachedFallback?.artwork || '';
       return {
         ...mapped,
         artwork: mapped.artwork || fallbackArtwork,
-        trackCount: mapped.trackCount || resolvedTracks.length,
-        tracks: resolvedTracks,
+        trackCount: mapped.trackCount || finalTracks.length,
+        tracks: finalTracks,
       };
     } catch {
-      return null;
+      return this.playlistFallbackCache.get(idStr) ?? null;
     }
   }
 
@@ -1637,13 +1712,13 @@ export class SoundCloudApi {
     };
   }
 
-  public async getArtistById(userId: number | string): Promise<UserProfile | null> {
+  public async getArtistById(userId: number | string, signal?: AbortSignal): Promise<UserProfile | null> {
     const cacheKey = `artist_id_${userId}`;
     const cached = this.getCachedData<UserProfile>(cacheKey);
     if (cached) return cached;
 
     try {
-      const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}`));
+      const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}`), { signal });
       if (!res.ok) return null;
       const data = await res.json();
       const profile = this.mapUserProfile(data);
@@ -1654,7 +1729,7 @@ export class SoundCloudApi {
     }
   }
 
-  public async getArtistByName(artistName: string): Promise<UserProfile | null> {
+  public async getArtistByName(artistName: string, signal?: AbortSignal): Promise<UserProfile | null> {
     const trimmed = artistName.trim();
     if (!trimmed) return null;
 
@@ -1663,7 +1738,7 @@ export class SoundCloudApi {
     if (cached) return cached;
 
     try {
-      const res = await this.fetchWithRetry(this.buildUrl('/search/users', { q: trimmed, limit: 15 }));
+      const res = await this.fetchWithRetry(this.buildUrl('/search/users', { q: trimmed, limit: 15 }), { signal });
       if (res.ok) {
         const data = await res.json();
         const collection = data.collection || [];
@@ -1675,7 +1750,7 @@ export class SoundCloudApi {
             collection.find((u: any) => this.normalizeTitleKey(u.username) === this.normalizeTitleKey(trimmed)) ||
             collection[0];
 
-          const full = (await this.getArtistById(exact.id)) || this.mapUserProfile(exact);
+          const full = (await this.getArtistById(exact.id, signal)) || this.mapUserProfile(exact);
           this.setCachedData(cacheKey, full, 120000);
           return full;
         }
@@ -1684,7 +1759,8 @@ export class SoundCloudApi {
       const slug = trimmed.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '');
       if (slug) {
         const resolveRes = await this.fetchWithRetry(
-          this.buildUrl('/resolve', { url: `https://soundcloud.com/${slug}` })
+          this.buildUrl('/resolve', { url: `https://soundcloud.com/${slug}` }),
+          { signal }
         );
         if (resolveRes.ok) {
           const resolved = await resolveRes.json();
@@ -1760,9 +1836,9 @@ export class SoundCloudApi {
     return playlists;
   }
 
-  public async getArtistAlbums(userId: number | string, limit = 30): Promise<Playlist[]> {
+  public async getArtistAlbums(userId: number | string, limit = 30, signal?: AbortSignal): Promise<Playlist[]> {
     try {
-      const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}/albums`, { limit }));
+      const res = await this.fetchWithRetry(this.buildUrl(`/users/${userId}/albums`, { limit }), { signal });
       if (!res.ok) return [];
       const data = await res.json();
       const collection = data.collection || [];
@@ -1782,11 +1858,11 @@ export class SoundCloudApi {
     }
   }
 
-  public async getArtistPlaylists(userId: number | string, limit = 30): Promise<Playlist[]> {
+  public async getArtistPlaylists(userId: number | string, limit = 30, signal?: AbortSignal): Promise<Playlist[]> {
     try {
       const [playlistsRes, albumsRes] = await Promise.allSettled([
-        this.fetchWithRetry(this.buildUrl(`/users/${userId}/playlists`, { limit })),
-        this.fetchWithRetry(this.buildUrl(`/users/${userId}/albums`, { limit })),
+        this.fetchWithRetry(this.buildUrl(`/users/${userId}/playlists`, { limit }), { signal }),
+        this.fetchWithRetry(this.buildUrl(`/users/${userId}/albums`, { limit }), { signal }),
       ]);
 
       const byId = new Map<string, Playlist>();

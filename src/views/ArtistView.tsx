@@ -74,9 +74,9 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
       let profile: UserProfile | null = null;
 
       if (/^\d+$/.test(decoded)) {
-        profile = await soundcloudApi.getArtistById(decoded);
+        profile = await soundcloudApi.getArtistById(decoded, signal);
       } else {
-        profile = await soundcloudApi.getArtistByName(decoded);
+        profile = await soundcloudApi.getArtistByName(decoded, signal);
       }
 
       if (signal?.aborted) return;
@@ -87,8 +87,8 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
 
         const [tracksRes, playlistsRes, albumsRes] = await Promise.allSettled([
           soundcloudApi.getArtistTracksPaginated(profile.id, undefined, 50, signal),
-          soundcloudApi.getArtistPlaylists(profile.id, 30),
-          soundcloudApi.getArtistAlbums(profile.id, 30),
+          soundcloudApi.getArtistPlaylists(profile.id, 30, signal),
+          soundcloudApi.getArtistAlbums(profile.id, 30, signal),
         ]);
 
         if (signal?.aborted) return;

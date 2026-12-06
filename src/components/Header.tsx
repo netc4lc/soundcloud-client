@@ -210,10 +210,11 @@ export default function Header({
 
   return (
     <header
-      className={`sticky top-0 z-40 flex h-14 w-full max-w-full overflow-hidden items-center border-b border-sc-border bg-sc-bg/95 backdrop-blur-md ${isMac ? 'pl-[78px] pr-3' : 'pl-3 pr-0'} select-none transition-colors`}
+      className={`sticky top-0 z-40 flex h-14 w-full max-w-full items-center ${isMac ? 'pl-[78px] pr-3' : 'pl-3 pr-0'} select-none transition-colors`}
       style={{ WebkitAppRegion: 'drag' } as any}
     >
-      <div className="flex flex-1 min-w-0 items-center gap-2 pr-2 overflow-hidden">
+      <div className="pointer-events-none absolute inset-0 bg-sc-bg/95 backdrop-blur-md border-b border-sc-border -z-10" />
+      <div className="flex flex-1 min-w-0 items-center gap-2 pr-2">
 
       <div
         className="flex items-center gap-0.5 shrink-0"
@@ -249,7 +250,7 @@ export default function Header({
       </div>
 
       <nav
-        className="flex items-center gap-1 shrink-0"
+        className="flex items-center gap-1 min-w-0 overflow-hidden shrink"
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
         {navLinks.map((item) => (
@@ -298,7 +299,10 @@ export default function Header({
         )}
 
         {searchFocused && recentSearches.length > 0 && (
-          <div className="fixed left-1/2 -translate-x-1/2 top-14 w-[min(24rem,calc(100vw-2rem))] rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50">
+          <div
+            className="absolute left-0 top-full mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+          >
             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-sc-text-tertiary">
               Недавние запросы
             </div>
@@ -399,10 +403,13 @@ export default function Header({
         </button>
 
         {isAuth ? (
-          <div className="relative">
+          <div className="relative" style={{ WebkitAppRegion: 'no-drag' } as any}>
             <button
-              onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="h-8 flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface py-0.5 pl-1 pr-1.5 xl:pr-2.5 transition-colors hover:border-sc-border-strong active:scale-95 shrink-0"
+              onClick={() => setDropdownOpen((open) => !open)}
+              className="h-8 flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface py-0.5 pl-1 pr-1.5 xl:pr-2.5 transition-colors hover:border-sc-border-strong active:scale-95 shrink-0 cursor-pointer"
+              title={t('profile')}
+              aria-label={t('profile')}
+              aria-expanded={dropdownOpen}
             >
               {avatar ? (
                 <img
@@ -424,9 +431,13 @@ export default function Header({
               <>
                 <div
                   className="fixed inset-0 z-40"
+                  style={{ WebkitAppRegion: 'no-drag' } as any}
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="fixed right-4 top-14 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div
+                  className="absolute right-0 top-full mt-2 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100"
+                  style={{ WebkitAppRegion: 'no-drag' } as any}
+                >
                   <button
                     onClick={() => {
                       setDropdownOpen(false);

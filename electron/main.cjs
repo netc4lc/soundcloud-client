@@ -1423,13 +1423,44 @@ handleApp('sc:open-external', (event, url) => {
   return false;
 });
 
+function pruneStaleApiRequests(now = Date.now()) {
+  for (const [id, entry] of activeApiRequests.entries()) {
+    if (entry.controller.signal.aborted || now - entry.createdAt > entry.timeoutMs + 3000) {
+      try { entry.controller.abort(new Error('Stale request cleanup')); } catch {}
+      activeApiRequests.delete(id);
+    }
+  }
+}
+
+function raceWithAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Request aborted'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Request aborted'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (val) => { signal.removeEventListener('abort', onAbort); resolve(val); },
+      (err) => { signal.removeEventListener('abort', onAbort); reject(err); }
+    );
+  });
+}
+
 handleApp('sc:api-abort', (_event, requestId) => {
-  if (typeof requestId === 'string') activeApiRequests.get(requestId)?.abort();
+  if (typeof requestId === 'string') {
+    const entry = activeApiRequests.get(requestId);
+    if (entry) {
+      activeApiRequests.delete(requestId);
+      entry.controller.abort(new Error('Request aborted'));
+    }
+  }
 });
 
 handleApp('sc:api-fetch', async (event, options) => {
   const { url, method = 'GET', headers = {}, body, requestId } = options || {};
-  let controller;
+  let entry;
+  let timeoutId;
   try {
     const target = new URL(url);
     const waveform = /^waveform\.sndcdn\.com$/.test(target.hostname) && /^\/[a-zA-Z0-9._/-]+$/.test(target.pathname);
@@ -1442,21 +1473,26 @@ handleApp('sc:api-fetch', async (event, options) => {
     if (body !== undefined && (typeof body !== 'string' || Buffer.byteLength(body) > 256_000 || ['GET', 'HEAD'].includes(method))) {
       throw new Error('Invalid API request body');
     }
+    pruneStaleApiRequests();
     if (activeApiRequests.size >= 64) throw new Error('Too many simultaneous network requests');
-    controller = new AbortController();
-    if (typeof requestId === 'string') activeApiRequests.set(requestId, controller);
     const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(1000, Math.min(20000, options.timeoutMs)) : 12000;
+    const controller = new AbortController();
+    entry = { controller, createdAt: Date.now(), timeoutMs };
+    if (typeof requestId === 'string') activeApiRequests.set(requestId, entry);
+    timeoutId = setTimeout(() => {
+      try { controller.abort(new Error('Request timeout')); } catch {}
+    }, timeoutMs);
     const outbound = new Headers(soundcloud ? DEFAULT_HEADERS : {});
     for (const [key, value] of Object.entries(headers)) {
       if (['accept', 'content-type'].includes(key.toLowerCase()) || (soundcloud && key.toLowerCase() === 'authorization')) {
         outbound.set(key, value);
       }
     }
-    const res = await net.fetch(target.href, {
+    const res = await raceWithAbort(net.fetch(target.href, {
       method, headers: outbound, body, credentials: 'omit', redirect: 'error',
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]),
-    });
-    const data = await readLimitedBody(res, 8 * 1024 * 1024);
+      signal: controller.signal,
+    }), controller.signal);
+    const data = await readLimitedBody(res, 8 * 1024 * 1024, controller.signal);
     return { ok: res.ok, status: res.status, statusText: res.statusText,
       retryAfter: res.headers.get('Retry-After'), body: data.toString('utf8') };
   } catch (error) {
@@ -1467,18 +1503,23 @@ handleApp('sc:api-fetch', async (event, options) => {
     }
     return { ok: false, status: 0, statusText: 'Network error', body: '', error: msg };
   } finally {
-    if (activeApiRequests.get(requestId) === controller) activeApiRequests.delete(requestId);
+    if (timeoutId) clearTimeout(timeoutId);
+    if (entry && activeApiRequests.get(requestId) === entry) activeApiRequests.delete(requestId);
   }
 });
 
-async function readLimitedBody(response, limit) {
+async function readLimitedBody(response, limit, signal) {
   if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks = [];
   let length = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await raceWithAbort(reader.read(), signal);
       if (done) break;
       length += value.byteLength;
       if (length > limit) {
@@ -1489,7 +1530,8 @@ async function readLimitedBody(response, limit) {
     }
     return Buffer.concat(chunks, length);
   } finally {
-    reader.releaseLock();
+    signal?.removeEventListener('abort', onAbort);
+    try { reader.releaseLock(); } catch {}
   }
 }
 

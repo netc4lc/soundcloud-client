@@ -365,3 +365,54 @@ test('loads artist albums and playlists resiliently and preserves partial track 
   assert.equal(sys?.title, 'Trending Mix');
   assert.equal(sys?.tracks.length, 1);
 });
+
+test('limits concurrent apiFetch calls and cancels aborted queued requests', async () => {
+  let active = 0;
+  let maxObserved = 0;
+  let totalStarted = 0;
+  window.electronAPI = {
+    getClientId: async () => 'a'.repeat(32),
+    apiFetch: async ({ url }) => {
+      totalStarted++;
+      active++;
+      maxObserved = Math.max(maxObserved, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active--;
+      const id = Number(new URL(url).pathname.split('/').pop());
+      return { status: 200, body: JSON.stringify({ id, username: `Artist ${id}` }) };
+    },
+  };
+
+  const abortedController = new AbortController();
+  const calls = [];
+  for (let i = 1; i <= 25; i++) {
+    const signal = i === 25 ? abortedController.signal : undefined;
+    calls.push(soundcloudApi.getArtistById(5000 + i, signal));
+  }
+  abortedController.abort();
+  const results = await Promise.all(calls);
+  assert.ok(maxObserved <= 12, `expected <= 12 concurrent calls, got ${maxObserved}`);
+  assert.equal(results[24], null);
+  assert.equal(totalStarted, 24);
+  assert.equal(results[0]?.username, 'Artist 5001');
+});
+
+test('omits system artistId 193 on curated system playlists', async () => {
+  window.electronAPI = {
+    getClientId: async () => 'a'.repeat(32),
+    apiFetch: async () => ({
+      status: 200,
+      body: JSON.stringify({
+        id: 'soundcloud:system-playlists:your-moods:1:1',
+        title: 'Your Mix 1',
+        user: { id: 193, username: 'New!' },
+        tracks: [{ id: 11, title: 'Curated Track', media: { transcodings: [] } }],
+      }),
+    }),
+  };
+
+  const detail = await soundcloudApi.getPlaylistDetails('soundcloud:system-playlists:your-moods:1:1');
+  assert.equal(detail?.artist, 'SoundCloud Curated');
+  assert.equal(detail?.artistId, undefined);
+  assert.equal(detail?.tracks.length, 1);
+});

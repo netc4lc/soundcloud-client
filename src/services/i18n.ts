@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 
 export type Language = 'ru' | 'en';
 
@@ -715,6 +715,9 @@ class I18nService {
 
 export const i18n = new I18nService();
 
+const setLanguageStable = (newLang: Language) => i18n.setLanguage(newLang);
+const toggleLanguageStable = () => i18n.toggleLanguage();
+
 export function useI18n() {
   const [lang, setLang] = useState<Language>(() => i18n.getLanguage());
 
@@ -724,10 +727,18 @@ export function useI18n() {
     });
   }, []);
 
-  return {
-    lang,
-    t: (key: TranslationKey) => i18n.t(key),
-    setLanguage: (newLang: Language) => i18n.setLanguage(newLang),
-    toggleLanguage: () => i18n.toggleLanguage(),
-  };
+  const t = useCallback(
+    (key: TranslationKey): string => translations[lang][key] || translations.en[key] || key,
+    [lang]
+  );
+
+  return useMemo(
+    () => ({
+      lang,
+      t,
+      setLanguage: setLanguageStable,
+      toggleLanguage: toggleLanguageStable,
+    }),
+    [lang, t]
+  );
 }
