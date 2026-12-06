@@ -16,6 +16,8 @@ export interface ThemeDefinition {
   };
 }
 
+export type VisualizerMode = 'bars-aurora' | 'mirror-bars' | 'wave' | 'particles' | 'aurora' | 'off';
+
 export interface CustomBackground {
   type: 'none' | 'image' | 'video';
   url: string;
@@ -199,10 +201,12 @@ export const BACKGROUND_PRESETS = [
 
 const THEME_STORAGE_KEY = 'sc_custom_theme_id';
 const BG_STORAGE_KEY = 'sc_custom_background_config';
+const VISUALIZER_STORAGE_KEY = 'sc_visualizer_mode';
 
 export class ThemeService {
   private static instance: ThemeService;
   private currentTheme: ThemeDefinition = THEME_PRESETS[0];
+  private visualizerMode: VisualizerMode = 'bars-aurora';
   private customBg: CustomBackground = {
     type: 'none',
     url: '',
@@ -235,6 +239,10 @@ export class ThemeService {
       const savedBg = localStorage.getItem(BG_STORAGE_KEY);
       if (savedBg) {
         this.customBg = JSON.parse(savedBg);
+      }
+      const savedVis = localStorage.getItem(VISUALIZER_STORAGE_KEY) as VisualizerMode | null;
+      if (savedVis && ['bars-aurora', 'mirror-bars', 'wave', 'particles', 'aurora', 'off'].includes(savedVis)) {
+        this.visualizerMode = savedVis;
       }
     } catch {}
   }
@@ -284,6 +292,18 @@ export class ThemeService {
 
   public getBackground(): CustomBackground {
     return this.customBg;
+  }
+
+  public getVisualizerMode(): VisualizerMode {
+    return this.visualizerMode;
+  }
+
+  public setVisualizerMode(mode: VisualizerMode): void {
+    this.visualizerMode = mode;
+    try {
+      localStorage.setItem(VISUALIZER_STORAGE_KEY, mode);
+    } catch {}
+    this.notify();
   }
 
   public setTheme(themeId: string): void {

@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Playlist, Track, UserProfile } from '@/types';
 import { soundcloudApi } from '@/services/api';
+import { authService } from '@/services/auth';
 import { useI18n } from '@/services/i18n';
-import { Play, Heart, Clock, ListMusic, Disc3, Loader2, ArrowLeft, Users, Plus, BadgeCheck } from 'lucide-react';
+import { Play, Heart, Clock, ListMusic, Disc3, Loader2, ArrowLeft, Users, Plus, BadgeCheck, RefreshCw, LayoutGrid, Library } from 'lucide-react';
 import TrackList from './TrackList';
 import { Button, IconButton } from './ui';
 
@@ -37,39 +38,80 @@ export default function LibraryView({
   const [following, setFollowing] = useState<UserProfile[]>([]);
   const [trending, setTrending] = useState<Track[]>([]);
   const [selectedPlaylistView, setSelectedPlaylistView] = useState<Playlist | null>(null);
+  const [selectedPlaylistLoading, setSelectedPlaylistLoading] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
+  const lastReloadAtRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-  const reloadData = (silent = false) => {
+  const reloadData = useCallback(async (silent = false, force = false) => {
+    if (inFlightRef.current) return;
+    if (!force && silent && Date.now() - lastReloadAtRef.current < 60_000) return;
+    inFlightRef.current = true;
     if (!silent) setLoading(true);
-    Promise.all([
-      soundcloudApi.getUserPlaylists(),
-      soundcloudApi.getUserLikes(),
-      soundcloudApi.getUserPlayHistory(),
-      soundcloudApi.getTrendingTracks(),
-      soundcloudApi.getFollowingArtists(),
-    ]).then(([pList, lList, hList, tList, fList]) => {
-      setPlaylists(pList);
-      setLikes(lList);
-      setHistory(hList);
-      setTrending(tList);
-      setFollowing(fList);
+    try {
+      const [pRes, lRes, hRes, tRes, fRes] = await Promise.allSettled([
+        soundcloudApi.getUserPlaylists(force),
+        soundcloudApi.getUserLikes(),
+        soundcloudApi.getUserPlayHistory(),
+        soundcloudApi.getTrendingTracks(),
+        soundcloudApi.getFollowingArtists(),
+      ]);
+      if (pRes.status === 'fulfilled') setPlaylists((prev) => (pRes.value.length > 0 || prev.length === 0 ? pRes.value : prev));
+      if (lRes.status === 'fulfilled') setLikes((prev) => (lRes.value.length > 0 || prev.length === 0 ? lRes.value : prev));
+      if (hRes.status === 'fulfilled') setHistory((prev) => (hRes.value.length > 0 || prev.length === 0 ? hRes.value : prev));
+      if (tRes.status === 'fulfilled') setTrending((prev) => (tRes.value.length > 0 || prev.length === 0 ? tRes.value : prev));
+      if (fRes.status === 'fulfilled') setFollowing((prev) => (fRes.value.length > 0 || prev.length === 0 ? fRes.value : prev));
+      lastReloadAtRef.current = Date.now();
+    } catch {
+    } finally {
+      inFlightRef.current = false;
       if (!silent) setLoading(false);
-    }).catch(() => {
-      if (!silent) setLoading(false);
-    });
+    }
+  }, []);
+
+  const handleOpenPlaylist = async (playlist: Playlist) => {
+    setSelectedPlaylistView(playlist);
+    if (playlist.tracks.length === 0) {
+      setSelectedPlaylistLoading(true);
+      try {
+        const detailed = await soundcloudApi.getPlaylistDetails(playlist.id);
+        if (detailed) setSelectedPlaylistView(detailed);
+      } finally {
+        setSelectedPlaylistLoading(false);
+      }
+    }
   };
 
-  const handleCreatePlaylist = (e: React.FormEvent) => {
+  const handlePlayCardPlaylist = async (playlist: Playlist) => {
+    if (playlist.tracks.length > 0) {
+      onPlayAll(playlist.tracks);
+      return;
+    }
+    const detailed = await soundcloudApi.getPlaylistDetails(playlist.id);
+    if (detailed && detailed.tracks.length > 0) {
+      onPlayAll(detailed.tracks);
+    }
+  };
+
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPlaylistTitle.trim()) return;
-    const created = soundcloudApi.createCustomPlaylist(newPlaylistTitle);
-    setPlaylists((prev) => [created, ...prev]);
-    setNewPlaylistTitle('');
+    if (!newPlaylistTitle.trim() || creatingPlaylist) return;
+    setCreatingPlaylist(true);
+    try {
+      const created = await soundcloudApi.createCustomPlaylist(newPlaylistTitle);
+      setPlaylists((prev) => [created, ...prev]);
+      setNewPlaylistTitle('');
+    } catch {
+      // The network error is surfaced by the API error listener.
+    } finally {
+      setCreatingPlaylist(false);
+    }
   };
 
   useEffect(() => {
-    reloadData();
+    void reloadData(false, true);
     const unsub = soundcloudApi.subscribeLikes((trackId, isLiked) => {
       setLikes((prev) => {
         if (isLiked) {
@@ -84,20 +126,25 @@ export default function LibraryView({
       });
     });
 
+    const unsubAuth = authService.subscribe(() => {
+      void reloadData(true, true);
+    });
+
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') reloadData(true);
+      if (document.visibilityState === 'visible') void reloadData(true);
     }, 120000);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') reloadData(true);
+      if (document.visibilityState === 'visible') void reloadData(true);
     };
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       unsub();
+      unsubAuth();
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [reloadData]);
 
   const renderPlaylistCard = (playlist: Playlist) => (
     <div
@@ -110,27 +157,28 @@ export default function LibraryView({
           alt=""
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
         />
-        {playlist.tracks.length > 0 && (
-          <>
-            <div className="pointer-events-none absolute inset-0 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
-            <IconButton
-              type="button"
-              variant="accent"
-              size="lg"
-              aria-label={`${t('playAll')}: ${playlist.title}`}
-              onClick={() => onPlayAll(playlist.tracks)}
-              className="absolute inset-0 z-10 m-auto h-12 w-12 shadow-xl opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto"
-            >
-              <Play size={20} fill="currentColor" className="ml-0.5" />
-            </IconButton>
-          </>
+        {playlist.isAlbum && (
+          <span className="pointer-events-none absolute top-1.5 left-1.5 rounded bg-black/75 border border-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sc-accent">
+            {t('albumBadge')}
+          </span>
         )}
+        <div className="pointer-events-none absolute inset-0 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100" />
+        <IconButton
+          type="button"
+          variant="accent"
+          size="lg"
+          aria-label={`${t('playAll')}: ${playlist.title}`}
+          onClick={() => void handlePlayCardPlaylist(playlist)}
+          className="absolute inset-0 z-10 m-auto h-12 w-12 shadow-xl opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto"
+        >
+          <Play size={20} fill="currentColor" className="ml-0.5" />
+        </IconButton>
       </div>
 
       <h4 className="text-sm font-bold text-white">
         <button
           type="button"
-          onClick={() => setSelectedPlaylistView(playlist)}
+          onClick={() => void handleOpenPlaylist(playlist)}
           className="block w-full truncate rounded-sm text-left after:absolute after:inset-0 after:cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-sc-accent"
         >
           {playlist.title}
@@ -138,7 +186,7 @@ export default function LibraryView({
       </h4>
       <p className="mt-0.5 truncate text-xs text-sc-text-secondary">{playlist.artist}</p>
       <span className="mt-2 inline-block text-[11px] font-medium text-sc-accent">
-        {playlist.tracks.length} {t('tracksCount')}
+        {playlist.trackCount || playlist.tracks.length} {t('tracksCount')}
       </span>
     </div>
   );
@@ -194,6 +242,7 @@ export default function LibraryView({
           downloadingIds={downloadingIds}
           onDownload={onDownload}
           onOpenComments={onOpenComments}
+          loading={selectedPlaylistLoading}
         />
       </div>
     );
@@ -202,25 +251,39 @@ export default function LibraryView({
   return (
     <div className="p-8 max-w-7xl mx-auto pb-32">
       <div className="border-b border-sc-border pb-6 mb-8">
-        <h1 className="text-3xl font-extrabold text-white flex items-center gap-3">
-          <ListMusic className="text-sc-accent" size={32} />
-          {t('libraryTitle')}
-        </h1>
-        <p className="text-sm text-sc-text-secondary mt-1">
-          {t('librarySubtitle')}
-        </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-extrabold text-white flex items-center gap-3">
+              <Library className="text-sc-accent" size={32} />
+              {t('libraryTitle')}
+            </h1>
+            <p className="text-sm text-sc-text-secondary mt-1">
+              {t('librarySubtitle')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void reloadData(false, true)}
+            disabled={loading}
+            className="flex items-center gap-1.5 rounded-sc border border-sc-border bg-sc-surface px-3 py-1.5 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors shrink-0"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin text-sc-accent' : ''} />
+            <span>{t('refreshPlaylists')}</span>
+          </button>
+        </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <button
             type="button"
             aria-pressed={tab === 'overview'}
             onClick={() => setTab('overview')}
-            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all ${
+            className={`px-4 py-1.5 rounded-sc border whitespace-nowrap text-xs font-semibold transition-all flex items-center gap-1.5 ${
               tab === 'overview'
                 ? 'border-transparent bg-sc-accent text-sc-text-on-accent shadow-md'
                 : 'bg-sc-surface border-sc-border text-sc-text-secondary hover:text-white hover:bg-sc-hover'
             }`}
           >
+            <LayoutGrid size={13} />
             {t('overviewTab')}
           </button>
           <button

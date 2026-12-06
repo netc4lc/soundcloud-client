@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Search, Music, ListMusic, Users, Play, BadgeCheck, UserPlus, UserCheck, Loader2 } from 'lucide-react';
 import { Track, Playlist, UserProfile } from '@/types';
@@ -42,12 +42,22 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [followedMap, setFollowedMap] = useState<Record<number, boolean>>({});
 
+  const activeRequest = useRef<AbortController>();
+
   const runSearch = useCallback(
     async (tab: SearchTab, cursor?: string) => {
+      activeRequest.current?.abort();
+      setPageError(null);
+      const request = new AbortController();
+      activeRequest.current = request;
       if (!query.trim()) {
+        setNextCursor(undefined);
+        setLoading(false);
+        setLoadingMore(false);
         setTracks([]);
         setPlaylists([]);
         setUsers([]);
@@ -57,12 +67,14 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
       const isMore = Boolean(cursor);
       if (isMore) setLoadingMore(true);
       else {
+        setNextCursor(undefined);
         setLoading(true);
         setError(null);
       }
 
       try {
-        const res = await soundcloudApi.searchAll(query, tab, cursor, 30);
+        const res = await soundcloudApi.searchAll(query, tab, cursor, 30, request.signal);
+        if (request.signal.aborted) return;
         if (isMore) {
           setTracks((prev) => [...prev, ...res.tracks]);
           setPlaylists((prev) => [...prev, ...res.playlists]);
@@ -79,10 +91,12 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
         }
         setNextCursor(res.nextCursor);
       } catch (err: any) {
-        if (!isMore) setError(err?.message || 'Search failed');
+        if (!request.signal.aborted) (isMore ? setPageError : setError)(err?.message || 'Search failed');
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (!request.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [query]
@@ -90,11 +104,13 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
 
   useEffect(() => {
     runSearch(activeTab);
+    return () => activeRequest.current?.abort();
   }, [query, activeTab, runSearch]);
 
-  const handleToggleFollow = (e: React.MouseEvent, user: UserProfile) => {
+  const handleToggleFollow = async (e: React.MouseEvent, user: UserProfile) => {
     e.stopPropagation();
-    const next = soundcloudApi.toggleFollowArtist(user);
+    const next = await soundcloudApi.toggleFollowArtist(user).catch(() => undefined);
+    if (next === undefined) return;
     setFollowedMap((prev) => ({ ...prev, [user.id]: next }));
   };
 
@@ -224,6 +240,11 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
                           <ListMusic size={28} />
                         </div>
                       )}
+                      {pl.isAlbum && (
+                        <span className="absolute top-1.5 left-1.5 rounded bg-black/75 border border-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sc-accent backdrop-blur-sm">
+                          {t('albumBadge')}
+                        </span>
+                      )}
                       {pl.tracks.length > 0 && (
                         <button
                           type="button"
@@ -270,6 +291,7 @@ export const SearchResultsView: React.FC<SearchResultsViewProps> = ({
             </section>
           )}
 
+          {pageError && <p role="alert" className="text-sm text-red-400">{pageError}</p>}
           {nextCursor && (
             <div className="flex justify-center pt-2">
               <Button

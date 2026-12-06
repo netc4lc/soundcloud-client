@@ -6,6 +6,7 @@ import PlaylistHero from '@/components/PlaylistHero';
 import TrackList from '@/components/TrackList';
 import { MiniPlayer } from '@/components/MiniPlayer';
 import { QueuePanel } from '@/components/QueuePanel';
+import { BackgroundVisualizer } from '@/components/BackgroundVisualizer';
 import LoginModal from '@/components/LoginModal';
 import DownloadsView from '@/components/DownloadsView';
 import ProfileView from '@/components/ProfileView';
@@ -22,15 +23,16 @@ import { audioService } from '@/services/audio';
 import { soundcloudApi } from '@/services/api';
 import { downloaderService } from '@/services/downloader';
 import { authService } from '@/services/auth';
-import { themeService, CustomBackground } from '@/services/theme';
+import { themeService, CustomBackground, VisualizerMode } from '@/services/theme';
 import { queueService } from '@/services/queue';
 import { lyricsService } from '@/services/lyrics';
-import { useI18n } from '@/services/i18n';
+import { i18n, useI18n } from '@/services/i18n';
 import { useDiscordPresence } from '@/hooks/useDiscordPresence';
 import { CheckCircle2, Info, AlertCircle } from 'lucide-react';
 
 function AppContent() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useI18n();
 
   const [currentPlaylist, setCurrentPlaylist] = useState<Playlist>(emptyPlaylist);
@@ -60,6 +62,7 @@ function AppContent() {
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [customBg, setCustomBg] = useState<CustomBackground>(themeService.getBackground());
   const [themeAccent, setThemeAccent] = useState<string>(() => themeService.getTheme()?.colors?.accent || '#ff5500');
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(() => themeService.getVisualizerMode());
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [currentLyricsData, setCurrentLyricsData] = useState<LyricsData | null>(null);
   const [discordPresenceEnabled, setDiscordPresenceEnabled] = useDiscordPresence(
@@ -71,7 +74,9 @@ function AppContent() {
     type: 'info' | 'success' | 'warning' | 'error' = 'info'
   ) => {
     const id = `${Date.now()}_${Math.random()}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => prev.some((toast) => toast.message === message && toast.type === type)
+      ? prev
+      : [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);
@@ -81,25 +86,111 @@ function AppContent() {
 
   useEffect(() => {
     let active = true;
-    authService.whenReady().then(async () => {
-      if (!active) return;
-      if (!authService.isAuthenticated()) {
-        setIsLoginModalOpen(true);
-      } else {
+    let lastHealthCheckAt = Date.now();
+    let healthCheckInFlight = false;
+
+    const verifySessionHealth = async (forceClientRefresh = false) => {
+      if (!active || healthCheckInFlight) return;
+      healthCheckInFlight = true;
+      try {
+        if (forceClientRefresh) {
+          await authService.refreshClientId(false).catch(() => {});
+        }
+        if (!authService.isAuthenticated()) return;
+        const token = authService.getOAuthToken();
         const validation = await soundcloudApi.validateCurrentSession();
-        if (!active) return;
+        if (!active || token !== authService.getOAuthToken()) return;
         if (validation.unauthorized) {
-          authService.clearSession();
-          setIsLoginModalOpen(true);
+          void authService.expireSession().catch(() => {});
         } else if (validation.user) {
           setCurrentUser(validation.user);
           authService.setUser(validation.user);
         }
+        lastHealthCheckAt = Date.now();
+      } finally {
+        healthCheckInFlight = false;
       }
-      setAuthReady(true);
+    };
+
+    authService.whenReady().then(async () => {
+      if (!active) return;
+      if (!authService.isAuthenticated()) {
+        // Attempt silent recovery from Electron cookie store before prompting login.
+        const recovered = await soundcloudApi.syncSessionFromCookies().catch(() => ({ success: false }));
+        if (!active) return;
+        if (!recovered.success) {
+          const refreshed = await authService.refreshOAuthSession().catch(() => null);
+          if (!active) return;
+          if (!refreshed) {
+            setIsLoginModalOpen(true);
+          } else {
+            await verifySessionHealth(false);
+          }
+        } else {
+          const user = authService.getSession().user;
+          if (user) setCurrentUser(user);
+        }
+      } else {
+        await verifySessionHealth(false);
+      }
+      if (active) setAuthReady(true);
     });
+
+    const unsubAuth = authService.subscribe((session) => {
+      if (!active) return;
+      if (!session.oauthToken) {
+        setCurrentUser(null);
+      } else if (session.user) {
+        setCurrentUser(session.user);
+      }
+    });
+
+    const unsubExpired = authService.subscribeSessionExpired(() => {
+      if (!active) return;
+      setCurrentUser(null);
+      setIsLoginModalOpen(true);
+      addToast(i18n.t('sessionExpiredToast'), 'warning');
+    });
+
+    const handleResumeOrFocus = () => {
+      if (!active) return;
+      if (Date.now() - lastHealthCheckAt < 120_000) return;
+      void verifySessionHealth(true);
+    };
+
+    const unsubResume = window.electronAPI?.onAppResumed?.(() => {
+      lastHealthCheckAt = 0;
+      void verifySessionHealth(true);
+    });
+
+    const unsubNet = window.electronAPI?.onNetworkStatusChanged?.(() => {
+      if (!active) return;
+      if (authService.isAuthenticated() && !authService.getSession().user) {
+        void verifySessionHealth(false);
+      }
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleResumeOrFocus();
+      }
+    };
+
+    window.addEventListener('focus', handleResumeOrFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const keepAliveTimer = setInterval(() => {
+      void verifySessionHealth(true);
+    }, 15 * 60_000);
+
     return () => {
       active = false;
+      unsubAuth();
+      unsubExpired();
+      unsubResume?.();
+      unsubNet?.();
+      window.removeEventListener('focus', handleResumeOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(keepAliveTimer);
     };
   }, []);
 
@@ -135,20 +226,21 @@ function AppContent() {
     if (!currentTrack) {
       return;
     }
-    let isCurrent = true;
+    const request = new AbortController();
     lyricsService
       .fetchLyrics(
         currentTrack.title,
         currentTrack.artist,
         currentTrack.id,
         currentTrack.description,
-        currentTrack.duration
+        currentTrack.duration,
+        request.signal
       )
       .then((data) => {
-        if (isCurrent) setCurrentLyricsData(data);
+        if (!request.signal.aborted) setCurrentLyricsData(data);
       });
     return () => {
-      isCurrent = false;
+      request.abort();
     };
   }, [currentTrack?.id]);
 
@@ -326,7 +418,7 @@ function AppContent() {
         setVolume(nextVol);
       } else if (e.code === 'KeyL' && currentTrack) {
         e.preventDefault();
-        soundcloudApi.toggleLocalLike(currentTrack.id);
+        void soundcloudApi.toggleLocalLike(currentTrack.id).catch(() => {});
       } else if (e.code === 'KeyK' && currentTrack) {
         e.preventDefault();
         setIsLyricsOpen((prev: boolean) => !prev);
@@ -522,6 +614,7 @@ function AppContent() {
     const unsubTheme = themeService.subscribe(() => {
       setCustomBg(themeService.getBackground());
       setThemeAccent(themeService.getTheme()?.colors?.accent || '#ff5500');
+      setVisualizerMode(themeService.getVisualizerMode());
     });
 
     const unsubLikes = soundcloudApi.subscribeLikes((trackId, isLiked) => {
@@ -533,8 +626,9 @@ function AppContent() {
       );
     });
 
-    const unsubNetworkErr = soundcloudApi.subscribeNetworkErrors((msg) => {
-      addToast(`Проблема с сетью: ${msg}`, 'warning');
+    const unsubNetworkErr = soundcloudApi.subscribeNetworkErrors((msg, status) => {
+      const message = status === 429 ? i18n.t('soundCloudRateLimited') : `${i18n.t('networkError')}: ${msg}`;
+      addToast(message, 'warning');
     });
 
     return () => {
@@ -551,7 +645,7 @@ function AppContent() {
       try {
         const qState = queueService.getState();
         const itemsToSave = qState.items.slice(0, 50).map((tr) => {
-          const { streamUrl: _drop, ...rest } = tr as any;
+          const { streamUrl: _stream, track_authorization: _authorization, media: _media, ...rest } = tr;
           return rest;
         });
         localStorage.setItem(
@@ -578,7 +672,7 @@ function AppContent() {
 
   useEffect(() => {
     if (currentTrack) {
-      soundcloudApi.getTrackComments(currentTrack.id).then((cList) => {
+      soundcloudApi.getTrackComments(currentTrack.id).catch(() => []).then((cList) => {
         setCurrentTrackComments(cList);
       });
     } else {
@@ -664,8 +758,9 @@ function AppContent() {
     navigate(`/playlist/${p.id}`, { state: { playlist: p } });
   };
 
-  const handleLikeToggle = (id: number) => {
-    const isNowLiked = soundcloudApi.toggleLocalLike(id);
+  const handleLikeToggle = async (id: number) => {
+    const isNowLiked = await soundcloudApi.toggleLocalLike(id).catch(() => undefined);
+    if (isNowLiked === undefined) return;
     const track = soundcloudApi.getTrack(id);
     const title = track ? track.title : 'Track';
     addToast(isNowLiked ? `${t('trackLiked')}: ${title}` : `${t('trackUnliked')}: ${title}`, 'success');
@@ -700,8 +795,13 @@ function AppContent() {
   const handleDownloadAll = async () => {
     setIsDownloadingAll(true);
     addToast(`Preparing ${tracks.length} tracks to download...`, 'info');
-    await downloaderService.downloadPlaylist(tracks);
-    setIsDownloadingAll(false);
+    try {
+      await downloaderService.downloadPlaylist(tracks);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : 'Download failed', 'error');
+    } finally {
+      setIsDownloadingAll(false);
+    }
   };
 
   const handleSeek = (seekProgress: number) => {
@@ -831,12 +931,20 @@ function AppContent() {
         </div>
       )}
 
+      <BackgroundVisualizer
+        mode={visualizerMode}
+        accentColor={themeAccent}
+        isPlaying={isPlaying && !isBuffering}
+        artworkUrl={customBg.type === 'none' ? currentTrack?.artwork : undefined}
+      />
+
       <Header
         onOpenLogin={() => setIsLoginModalOpen(true)}
         activeDownloadsCount={downloadingIds.size}
       />
 
       <main className="mx-auto max-w-[1400px] w-full flex-1 relative z-10 flex flex-col">
+        <div key={location.pathname} className="sc-page-enter flex-1 flex flex-col">
         <Routes>
           <Route
             path="/"
@@ -996,6 +1104,7 @@ function AppContent() {
             element={<Navigate to="/feed" replace />}
           />
         </Routes>
+        </div>
       </main>
 
       {currentTrack && (
@@ -1029,7 +1138,7 @@ function AppContent() {
           onOpenComments={() => handleOpenCommentsModal()}
           onOpenLyrics={() => setIsLyricsOpen(true)}
           onTrackTitleClick={() => navigate(`/tracks/${currentTrack.id}`)}
-          onArtistClick={(artist) => navigate(`/artist/${encodeURIComponent(artist)}`)}
+          onArtistClick={(artist) => navigate(`/artist/${encodeURIComponent(currentTrack.artistId ? String(currentTrack.artistId) : artist)}`)}
         />
       )}
 

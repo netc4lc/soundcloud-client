@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UserProfile, Track, Playlist } from '@/types';
 import { soundcloudApi } from '@/services/api';
 import { authService } from '@/services/auth';
 import { useI18n } from '@/services/i18n';
-import { ExternalLink, Music, Heart, ListMusic, MapPin, Users, Disc3, BadgeCheck, Loader2 } from 'lucide-react';
+import { ExternalLink, Heart, ListMusic, MapPin, Users, Disc3, BadgeCheck, Loader2, RefreshCw, History, AudioLines } from 'lucide-react';
 import TrackList from './TrackList';
 
 interface ProfileViewProps {
@@ -33,9 +33,11 @@ export default function ProfileView({
   const { t } = useI18n();
   const navigate = useNavigate();
   const [profileUser, setProfileUser] = useState<UserProfile | null>(user);
-  const [profileTab, setProfileTab] = useState<'stream' | 'likes' | 'playlists'>('stream');
+  const [profileTab, setProfileTab] = useState<'stream' | 'likes' | 'tracks' | 'albums' | 'playlists'>('stream');
   const [historyTracks, setHistoryTracks] = useState<Track[]>([]);
   const [likedTracks, setLikedTracks] = useState<Track[]>([]);
+  const [uploadedTracks, setUploadedTracks] = useState<Track[]>([]);
+  const [userAlbums, setUserAlbums] = useState<Playlist[]>([]);
   const [userPlaylists, setUserPlaylists] = useState<Playlist[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -43,41 +45,55 @@ export default function ProfileView({
     setProfileUser(user);
   }, [user]);
 
+  const loadProfileData = useCallback(async (isMountedCheck: () => boolean = () => true) => {
+    setLoading(true);
+    try {
+      await authService.whenReady();
+      if (!isMountedCheck()) return;
+
+      let activeUser = user ?? authService.getSession().user ?? null;
+      if (authService.isAuthenticated() && (!activeUser || !activeUser.header_image_url)) {
+        const fresh = await soundcloudApi.getCurrentUser();
+        if (isMountedCheck() && fresh) {
+          activeUser = fresh;
+          setProfileUser(fresh);
+        }
+      }
+
+      const [historyRes, likesRes, playlistsRes, uploadedRes, albumsRes] = await Promise.allSettled([
+        soundcloudApi.getUserPlayHistory(),
+        soundcloudApi.getUserLikes(),
+        soundcloudApi.getUserPlaylists(),
+        activeUser?.id ? soundcloudApi.getArtistTracks(activeUser.id, 50) : Promise.resolve([] as Track[]),
+        activeUser?.id ? soundcloudApi.getArtistAlbums(activeUser.id, 30) : Promise.resolve([] as Playlist[]),
+      ]);
+
+      if (!isMountedCheck()) return;
+
+      if (historyRes.status === 'fulfilled' && (historyRes.value.length > 0 || historyTracks.length === 0)) {
+        setHistoryTracks(historyRes.value);
+      }
+      if (likesRes.status === 'fulfilled' && (likesRes.value.length > 0 || likedTracks.length === 0)) {
+        setLikedTracks(likesRes.value);
+      }
+      if (playlistsRes.status === 'fulfilled' && (playlistsRes.value.length > 0 || userPlaylists.length === 0)) {
+        setUserPlaylists(playlistsRes.value);
+      }
+      if (uploadedRes.status === 'fulfilled') {
+        setUploadedTracks(uploadedRes.value);
+      }
+      if (albumsRes.status === 'fulfilled') {
+        setUserAlbums(albumsRes.value);
+      }
+    } catch {
+    } finally {
+      if (isMountedCheck()) setLoading(false);
+    }
+  }, [user?.id]);
+
   useEffect(() => {
     let isMounted = true;
-    const ensureProfileAndLoad = async () => {
-      setLoading(true);
-      try {
-        await authService.whenReady();
-        if (!isMounted) return;
-
-        let activeUser = user;
-        if (authService.isAuthenticated() && (!activeUser || !activeUser.header_image_url)) {
-          const fresh = await soundcloudApi.getCurrentUser();
-          if (isMounted && fresh) {
-            activeUser = fresh;
-            setProfileUser(fresh);
-          }
-        }
-
-        const [history, likes, playlists] = await Promise.all([
-          soundcloudApi.getUserPlayHistory(),
-          soundcloudApi.getUserLikes(),
-          soundcloudApi.getUserPlaylists(),
-        ]);
-
-        if (isMounted) {
-          setHistoryTracks(history);
-          setLikedTracks(likes);
-          setUserPlaylists(playlists);
-        }
-      } catch {
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    ensureProfileAndLoad();
+    void loadProfileData(() => isMounted);
 
     const unsub = soundcloudApi.subscribeLikes((trackId, isLiked) => {
       setLikedTracks((prev) => {
@@ -93,11 +109,16 @@ export default function ProfileView({
       });
     });
 
+    const unsubAuth = authService.subscribe(() => {
+      void loadProfileData(() => isMounted);
+    });
+
     return () => {
       isMounted = false;
       unsub();
+      unsubAuth();
     };
-  }, [user?.id]);
+  }, [loadProfileData]);
 
   const username = profileUser?.username || 'SoundCloud Member';
   const rawAvatar = profileUser?.avatar_url;
@@ -171,7 +192,7 @@ export default function ProfileView({
                 <span>{profileUser?.followings_count ?? 0} {t('followingCount')}</span>
               </div>
               <div className="flex items-center gap-1">
-                <Disc3 size={13} />
+                <History size={13} />
                 <span>{historyTracks.length} {t('streamTracksCount')}</span>
               </div>
               <div className="flex items-center gap-1">
@@ -198,6 +219,13 @@ export default function ProfileView({
               </button>
             )}
             <button
+              onClick={() => void loadProfileData()}
+              disabled={loading}
+              className="flex items-center gap-1.5 rounded-sc border border-sc-border bg-sc-surface px-3 py-2 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin text-sc-accent' : ''} />
+            </button>
+            <button
               onClick={onOpenLogin}
               className="flex items-center gap-1.5 rounded-sc bg-sc-accent px-4 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25"
             >
@@ -207,7 +235,7 @@ export default function ProfileView({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-b border-sc-border pb-3 mb-6">
+      <div className="flex items-center gap-2 border-b border-sc-border pb-3 mb-6 flex-wrap">
         <button
           onClick={() => setProfileTab('stream')}
           className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
@@ -216,7 +244,7 @@ export default function ProfileView({
               : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
           }`}
         >
-          <Music size={15} />
+          <History size={15} />
           {t('recentlyPlayed')} ({historyTracks.length})
         </button>
         <button
@@ -230,6 +258,32 @@ export default function ProfileView({
           <Heart size={15} />
           {t('likedTracks')} ({likedTracks.length})
         </button>
+        {uploadedTracks.length > 0 && (
+          <button
+            onClick={() => setProfileTab('tracks')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
+              profileTab === 'tracks'
+                ? 'bg-sc-accent text-sc-text-on-accent'
+                : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
+            }`}
+          >
+            <AudioLines size={15} />
+            {t('artistTracks')} ({uploadedTracks.length})
+          </button>
+        )}
+        {userAlbums.length > 0 && (
+          <button
+            onClick={() => setProfileTab('albums')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
+              profileTab === 'albums'
+                ? 'bg-sc-accent text-sc-text-on-accent'
+                : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface'
+            }`}
+          >
+            <Disc3 size={15} />
+            {t('artistAlbums')} ({userAlbums.length})
+          </button>
+        )}
         <button
           onClick={() => setProfileTab('playlists')}
           className={`flex items-center gap-2 px-4 py-2 rounded-sc text-sm font-semibold transition-colors ${
@@ -276,21 +330,36 @@ export default function ProfileView({
               />
             )}
 
-            {profileTab === 'playlists' && (
+            {profileTab === 'tracks' && (
+              <TrackList
+                tracks={uploadedTracks}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                onTrackPlay={onTrackPlay}
+                onLikeToggle={onLikeToggle}
+                downloadingIds={downloadingIds}
+                onDownload={onDownload}
+                onOpenComments={onOpenComments}
+              />
+            )}
+
+            {(profileTab === 'playlists' || profileTab === 'albums') && (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                {userPlaylists.map((p) => (
+                {(profileTab === 'albums' ? userAlbums : userPlaylists).map((p) => (
                   <div
                     key={p.id}
-                    onClick={() => navigate(`/playlist/${p.id}`)}
+                    onClick={() => navigate(`/playlist/${p.id}`, { state: { playlist: p } })}
                     className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3 hover:border-sc-accent transition-all"
                   >
                     <img
-                      src={p.artwork}
+                      src={p.artwork || '/favicon.png'}
                       alt={p.title}
                       className="aspect-square w-full rounded-sc object-cover mb-2 border border-sc-border"
                     />
                     <h4 className="text-xs font-bold text-white truncate">{p.title}</h4>
-                    <p className="text-[11px] text-sc-text-secondary truncate mt-0.5">{p.tracks.length} {t('tracksCount')}</p>
+                    <p className="text-[11px] text-sc-text-secondary truncate mt-0.5">
+                      {p.trackCount || p.tracks.length} {t('tracksCount')}
+                    </p>
                   </div>
                 ))}
               </div>

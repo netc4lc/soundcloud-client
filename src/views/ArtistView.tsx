@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Play,
@@ -14,11 +14,17 @@ import {
   BadgeCheck,
   Disc3,
   Share2,
+  RefreshCw,
+  Flame,
+  Info,
 } from 'lucide-react';
 import { Track, Playlist, UserProfile } from '@/types';
 import { soundcloudApi } from '@/services/api';
+import { authService } from '@/services/auth';
 import { useI18n } from '@/services/i18n';
 import TrackList from '@/components/TrackList';
+import { ErrorState } from '@/components/ui/ErrorState';
+import { Button } from '@/components/ui/Button';
 
 interface ArtistViewProps {
   currentTrackId: number | null;
@@ -47,75 +53,173 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
 
   const [artist, setArtist] = useState<UserProfile | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [tracksNextCursor, setTracksNextCursor] = useState<string | undefined>(undefined);
+  const [loadingMoreTracks, setLoadingMoreTracks] = useState(false);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [albums, setAlbums] = useState<Playlist[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'popular' | 'tracks' | 'playlists' | 'about'>('popular');
+  const [error, setError] = useState<string | null>(null);
+  const [resolvingPlaylistId, setResolvingPlaylistId] = useState<string | number | null>(null);
+  const [activeTab, setActiveTab] = useState<'popular' | 'tracks' | 'albums' | 'playlists' | 'about'>('popular');
   const [isFollowing, setIsFollowing] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadArtistData = useCallback(async (signal?: AbortSignal) => {
     if (!query) return;
-
     setLoading(true);
+    setError(null);
+
+    try {
+      const decoded = decodeURIComponent(query);
+      let profile: UserProfile | null = null;
+
+      if (/^\d+$/.test(decoded)) {
+        profile = await soundcloudApi.getArtistById(decoded);
+      } else {
+        profile = await soundcloudApi.getArtistByName(decoded);
+      }
+
+      if (signal?.aborted) return;
+
+      if (profile) {
+        setArtist(profile);
+        setIsFollowing(soundcloudApi.isArtistFollowed(profile.id));
+
+        const [tracksRes, playlistsRes, albumsRes] = await Promise.allSettled([
+          soundcloudApi.getArtistTracksPaginated(profile.id, undefined, 50, signal),
+          soundcloudApi.getArtistPlaylists(profile.id, 30),
+          soundcloudApi.getArtistAlbums(profile.id, 30),
+        ]);
+
+        if (signal?.aborted) return;
+
+        if (tracksRes.status === 'fulfilled') {
+          setTracks(tracksRes.value.items);
+          setTracksNextCursor(tracksRes.value.nextCursor);
+        } else {
+          setTracks([]);
+          setTracksNextCursor(undefined);
+        }
+
+        const albumMap = new Map<string, Playlist>();
+        const playlistMap = new Map<string, Playlist>();
+
+        if (albumsRes.status === 'fulfilled') {
+          for (const al of albumsRes.value) {
+            albumMap.set(String(al.id), { ...al, isAlbum: true });
+          }
+        }
+        if (playlistsRes.status === 'fulfilled') {
+          for (const pl of playlistsRes.value) {
+            const key = String(pl.id);
+            if (pl.isAlbum) {
+              if (!albumMap.has(key)) albumMap.set(key, pl);
+            } else if (!albumMap.has(key)) {
+              playlistMap.set(key, pl);
+            }
+          }
+        }
+
+        setAlbums([...albumMap.values()]);
+        setPlaylists([...playlistMap.values()]);
+      } else {
+        const searched = await soundcloudApi.searchTracks(decoded, 40);
+        if (signal?.aborted) return;
+        if (searched.length > 0) {
+          setTracks(searched);
+          setTracksNextCursor(undefined);
+          setAlbums([]);
+          setPlaylists([]);
+          setArtist({
+            id: searched[0]?.artistId || Date.now(),
+            username: decoded,
+            avatar_url: searched[0]?.artwork || '',
+            track_count: searched.length,
+          });
+        } else {
+          setArtist(null);
+          setTracks([]);
+          setAlbums([]);
+          setPlaylists([]);
+        }
+      }
+    } catch (err: any) {
+      if (!signal?.aborted) {
+        setError(err?.message || t('networkError'));
+      }
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [query, t]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     setArtist(null);
     setTracks([]);
+    setTracksNextCursor(undefined);
     setPlaylists([]);
+    setAlbums([]);
+    setActiveTab('popular');
+    void loadArtistData(controller.signal);
 
-    const loadArtistData = async () => {
-      try {
-        const decoded = decodeURIComponent(query);
-        let profile: UserProfile | null = null;
-
-        if (/^\d+$/.test(decoded)) {
-          profile = await soundcloudApi.getArtistById(decoded);
-        } else {
-          profile = await soundcloudApi.getArtistByName(decoded);
-        }
-
-        if (!isMounted) return;
-
-        if (profile) {
-          setArtist(profile);
-          setIsFollowing(soundcloudApi.isArtistFollowed(profile.id));
-
-          const [artistTracks, artistPlaylists] = await Promise.all([
-            soundcloudApi.getArtistTracks(profile.id),
-            soundcloudApi.getArtistPlaylists(profile.id),
-          ]);
-
-          if (isMounted) {
-            setTracks(artistTracks || []);
-            setPlaylists(artistPlaylists || []);
-          }
-        } else {
-          const searched = await soundcloudApi.searchTracks(decoded, 40);
-          if (isMounted) {
-            setTracks(searched || []);
-            setArtist({
-              id: Date.now(),
-              username: decoded,
-              avatar_url: searched[0]?.artwork || '',
-              track_count: searched.length,
-            });
-          }
-        }
-      } catch {
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    loadArtistData();
+    const unsubLikes = soundcloudApi.subscribeLikes((trackId, isLiked) => {
+      setTracks((prev) => prev.map((tr) => (tr.id === trackId ? { ...tr, liked: isLiked } : tr)));
+    });
+    const unsubAuth = authService.subscribe(() => {
+      void loadArtistData(controller.signal);
+    });
 
     return () => {
-      isMounted = false;
+      controller.abort();
+      unsubLikes();
+      unsubAuth();
     };
-  }, [query]);
+  }, [loadArtistData]);
 
-  const handleToggleFollow = () => {
+  const handleLoadMoreTracks = async () => {
+    if (!artist?.id || !tracksNextCursor || loadingMoreTracks) return;
+    setLoadingMoreTracks(true);
+    try {
+      const page = await soundcloudApi.getArtistTracksPaginated(artist.id, tracksNextCursor, 50);
+      setTracks((prev) => {
+        const seen = new Set(prev.map((tr) => tr.id));
+        return [...prev, ...page.items.filter((tr) => !seen.has(tr.id))];
+      });
+      setTracksNextCursor(page.nextCursor);
+    } catch {
+    } finally {
+      setLoadingMoreTracks(false);
+    }
+  };
+
+  const handlePlayCollection = async (e: React.MouseEvent, collection: Playlist) => {
+    e.stopPropagation();
+    if (collection.tracks.length > 0) {
+      onTrackPlay(collection.tracks[0], collection.tracks);
+      return;
+    }
+    setResolvingPlaylistId(collection.id);
+    try {
+      const detailed = await soundcloudApi.getPlaylistDetails(collection.id);
+      if (detailed && detailed.tracks.length > 0) {
+        onTrackPlay(detailed.tracks[0], detailed.tracks);
+      } else {
+        onSelectPlaylist?.(detailed || collection);
+      }
+    } finally {
+      setResolvingPlaylistId(null);
+    }
+  };
+
+  const popularTracks = useMemo(
+    () => [...tracks].sort((a, b) => (b.playbackCount || 0) - (a.playbackCount || 0)),
+    [tracks]
+  );
+
+  const handleToggleFollow = async () => {
     if (!artist) return;
-    const next = soundcloudApi.toggleFollowArtist(artist);
+    const next = await soundcloudApi.toggleFollowArtist(artist).catch(() => undefined);
+    if (next === undefined) return;
     setIsFollowing(next);
   };
 
@@ -144,23 +248,97 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
     );
   }
 
+  if (error) {
+    return (
+      <div className="p-8 max-w-4xl mx-auto py-20">
+        <ErrorState message={error} onRetry={() => void loadArtistData()} />
+      </div>
+    );
+  }
+
   if (!artist && !loading) {
     return (
       <div className="p-8 max-w-4xl mx-auto text-center py-24">
         <h2 className="text-xl font-bold text-white mb-2">{t('noSearchResults')}</h2>
         <p className="text-xs text-sc-text-secondary mb-6">
-          {query}
+          {query ? decodeURIComponent(query) : ''}
         </p>
-        <button
-          onClick={() => navigate(-1)}
-          className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors inline-flex items-center gap-2"
-        >
-          <ArrowLeft size={14} />
-          {t('backToTracks')}
-        </button>
+        <div className="flex items-center justify-center gap-3">
+          <button
+            onClick={() => void loadArtistData()}
+            className="rounded-sc border border-sc-border bg-sc-surface px-5 py-2 text-xs font-bold text-white hover:border-sc-accent transition-colors inline-flex items-center gap-2"
+          >
+            <RefreshCw size={14} />
+            {t('refreshStream')}
+          </button>
+          <button
+            onClick={() => navigate(-1)}
+            className="rounded-sc bg-sc-accent px-5 py-2 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors inline-flex items-center gap-2"
+          >
+            <ArrowLeft size={14} />
+            {t('backToTracks')}
+          </button>
+        </div>
       </div>
     );
   }
+
+  const renderCollectionGrid = (items: Playlist[]) => (
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+      {items.map((p) => {
+        const count = p.trackCount || p.tracks.length;
+        const isResolving = resolvingPlaylistId === p.id;
+        return (
+          <div
+            key={p.id}
+            onClick={() => onSelectPlaylist?.(p)}
+            className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3 transition-all hover:border-sc-accent hover:bg-sc-hover"
+          >
+            <div className="relative aspect-square rounded-sc overflow-hidden mb-2.5 bg-sc-bg border border-sc-border">
+              {p.artwork ? (
+                <img
+                  src={p.artwork}
+                  alt={p.title}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                  loading="lazy"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-sc-text-secondary">
+                  {p.isAlbum ? <Disc3 size={32} className="opacity-40" /> : <ListMusic size={32} className="opacity-40" />}
+                </div>
+              )}
+              {p.isAlbum && (
+                <span className="absolute top-1.5 left-1.5 rounded bg-black/75 border border-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sc-accent backdrop-blur-sm">
+                  {t('albumBadge')}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={(e) => handlePlayCollection(e, p)}
+                disabled={isResolving}
+                className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+              >
+                <div className="h-10 w-10 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
+                  {isResolving ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <Play size={16} fill="currentColor" className="ml-0.5" />
+                  )}
+                </div>
+              </button>
+            </div>
+            <h4 className="text-xs font-bold text-white truncate" title={p.title}>
+              {p.title}
+            </h4>
+            <p className="text-[11px] text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
+            <span className="text-[10px] text-sc-accent font-medium mt-1 inline-block">
+              {count > 0 ? `${count} ${t('tracksCount')}` : (p.isAlbum ? t('albumBadge') : t('playlistBadge'))}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 
   const location = artist?.city ? `${artist.city}${artist.country_code ? `, ${artist.country_code}` : ''}` : null;
   const followersFormatted = artist?.followers_count
@@ -174,13 +352,23 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto pb-36 space-y-6">
 
-      <button
-        onClick={() => navigate(-1)}
-        className="flex items-center gap-2 text-xs font-semibold text-sc-text-secondary hover:text-white transition-colors"
-      >
-        <ArrowLeft size={14} />
-        {t('backToTracks')}
-      </button>
+      <div className="flex items-center justify-between gap-4">
+        <button
+          onClick={() => navigate(-1)}
+          className="flex items-center gap-2 text-xs font-semibold text-sc-text-secondary hover:text-white transition-colors"
+        >
+          <ArrowLeft size={14} />
+          {t('backToTracks')}
+        </button>
+
+        <button
+          onClick={() => void loadArtistData()}
+          className="flex items-center gap-1.5 rounded-sc border border-sc-border bg-sc-surface px-3 py-1.5 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors"
+        >
+          <RefreshCw size={13} />
+          <span>{t('refreshPlaylists')}</span>
+        </button>
+      </div>
 
       <div className="relative rounded-sc border border-sc-border overflow-hidden bg-sc-surface shadow-2xl">
 
@@ -249,11 +437,16 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   </span>
                 )}
                 <span>
-                  <strong className="text-white">{tracks.length}</strong> {t('tracksCount')}
+                  <strong className="text-white">{artist?.track_count ?? tracks.length}</strong> {t('tracksCount')}
                 </span>
+                {albums.length > 0 && (
+                  <span>
+                    &bull; <strong className="text-white">{albums.length}</strong> {t('artistAlbums')}
+                  </span>
+                )}
                 {playlists.length > 0 && (
                   <span>
-                    &bull; <strong className="text-white">{playlists.length}</strong> {t('playlists')}
+                    &bull; <strong className="text-white">{playlists.length}</strong> {t('artistPlaylists')}
                   </span>
                 )}
               </div>
@@ -328,7 +521,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
               : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface-2/50'
           }`}
         >
-          <Play size={14} />
+          <Flame size={14} className={activeTab === 'popular' ? 'text-sc-accent' : ''} />
           Популярные ({tracks.length})
         </button>
 
@@ -343,6 +536,20 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
           <Music size={14} />
           {t('artistTracks')} ({tracks.length})
         </button>
+
+        {albums.length > 0 && (
+          <button
+            onClick={() => setActiveTab('albums')}
+            className={`px-3.5 py-1.5 text-xs font-semibold rounded-sc transition-colors flex items-center gap-1.5 ${
+              activeTab === 'albums'
+                ? 'bg-sc-surface-2 text-white border border-sc-border-strong shadow-sm'
+                : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface-2/50'
+            }`}
+          >
+            <Disc3 size={14} />
+            {t('artistAlbums')} ({albums.length})
+          </button>
+        )}
 
         {playlists.length > 0 && (
           <button
@@ -367,7 +574,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                 : 'text-sc-text-secondary hover:text-white hover:bg-sc-surface-2/50'
             }`}
           >
-            <Disc3 size={14} />
+            <Info size={14} />
             {t('artistAbout')}
           </button>
         )}
@@ -379,58 +586,35 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
             {t('noTracksFound')}
           </div>
         ) : (
-          <TrackList
-            tracks={
-              activeTab === 'popular'
-                ? [...tracks].sort((a, b) => (b.playbackCount || 0) - (a.playbackCount || 0))
-                : tracks
-            }
-            currentTrackId={currentTrackId}
-            isPlaying={isPlaying}
-            downloadingIds={downloadingIds}
-            onTrackPlay={(tr, list) => onTrackPlay(tr, list)}
-            onLikeToggle={onLikeToggle}
-            onDownload={onDownload}
-            onOpenComments={onOpenComments}
-          />
-        )
-      ) : activeTab === 'playlists' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-          {playlists.map((p) => (
-            <div
-              key={p.id}
-              onClick={() => onSelectPlaylist?.(p)}
-              className="group cursor-pointer rounded-sc border border-sc-border bg-sc-surface p-3 transition-all hover:border-sc-accent hover:bg-sc-hover"
-            >
-              <div className="relative aspect-square rounded-sc overflow-hidden mb-2.5 bg-sc-bg border border-sc-border">
-                {p.artwork ? (
-                  <img
-                    src={p.artwork}
-                    alt={p.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-sc-text-secondary">
-                    <ListMusic size={32} className="opacity-40" />
-                  </div>
-                )}
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                  <div className="h-10 w-10 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shadow-xl">
-                    <Play size={16} fill="currentColor" className="ml-0.5" />
-                  </div>
-                </div>
+          <div className="space-y-4">
+            <TrackList
+              tracks={activeTab === 'popular' ? popularTracks : tracks}
+              currentTrackId={currentTrackId}
+              isPlaying={isPlaying}
+              downloadingIds={downloadingIds}
+              onTrackPlay={(tr, list) => onTrackPlay(tr, list)}
+              onLikeToggle={onLikeToggle}
+              onDownload={onDownload}
+              onOpenComments={onOpenComments}
+            />
+            {tracksNextCursor && (
+              <div className="flex justify-center">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  loading={loadingMoreTracks}
+                  onClick={handleLoadMoreTracks}
+                >
+                  {t('loadMore')}
+                </Button>
               </div>
-              <h4 className="text-xs font-bold text-white truncate" title={p.title}>
-                {p.title}
-              </h4>
-              <p className="text-[11px] text-sc-text-secondary truncate mt-0.5">{p.artist}</p>
-              <span className="text-[10px] text-sc-accent font-medium mt-1 inline-block">
-                {p.tracks.length > 0 ? `${p.tracks.length} ${t('tracksCount')}` : t('playlists')}
-              </span>
-            </div>
-          ))}
-        </div>
+            )}
+          </div>
+        )
+      ) : activeTab === 'albums' ? (
+        renderCollectionGrid(albums)
+      ) : activeTab === 'playlists' ? (
+        renderCollectionGrid(playlists)
       ) : (
         <div className="max-w-2xl rounded-sc border border-sc-border bg-sc-surface p-6 space-y-4">
           <h3 className="text-sm font-bold text-white">{t('artistAbout')}</h3>

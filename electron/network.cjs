@@ -17,13 +17,14 @@ class BuiltinBypassProxy {
     this.dnsCache = new Map();
     this.inFlightDns = new Map();
     this.activeSockets = new Set();
+    this.pendingStart = null;
   }
 
   async resolveViaDoH(hostname) {
     if (!hostname) throw new Error('Empty hostname');
     if (netSocket.isIP(hostname)) return hostname;
 
-    if (!this.dohEnabled) return dns.promises.lookup(hostname, { family: 4 }).then(({ address }) => address);
+    if (!this.dohEnabled) return dns.promises.lookup(hostname).then(({ address }) => address);
 
     const cached = this.dnsCache.get(hostname);
     if (cached && cached.expiresAt > Date.now()) {
@@ -38,7 +39,6 @@ class BuiltinBypassProxy {
       const providers = [
         { host: '1.1.1.1', servername: 'cloudflare-dns.com', path: `/dns-query?name=${encodeURIComponent(hostname)}&type=A` },
         { host: '8.8.8.8', servername: 'dns.google', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
-        { host: '94.140.14.14', servername: 'dns.adguard-dns.com', path: `/resolve?name=${encodeURIComponent(hostname)}&type=A` },
       ];
 
       const queryProvider = (p) =>
@@ -57,16 +57,19 @@ class BuiltinBypassProxy {
               },
             },
             (res) => {
+              if (res.statusCode !== 200) { res.resume(); reject(new Error('DoH provider unavailable')); return; }
+              res.on('error', reject);
               let body = '';
               res.on('data', (chunk) => {
                 body += chunk;
+                if (body.length > 64 * 1024) req.destroy(new Error('Oversized DNS response'));
               });
               res.on('end', () => {
                 try {
                   const json = JSON.parse(body);
                   const answer = (json.Answer || []).find((a) => a.type === 1 && netSocket.isIPv4(a.data));
                   if (answer?.data) {
-                    resolve(answer.data);
+                    resolve({ ip: answer.data, ttl: answer.TTL });
                   } else {
                     reject(new Error('No A record'));
                   }
@@ -82,17 +85,15 @@ class BuiltinBypassProxy {
         });
 
       try {
-        const ip = await Promise.any(providers.map(queryProvider));
-        if (ip) {
-          this.dnsCache.set(hostname, { ip, expiresAt: Date.now() + DNS_CACHE_TTL_MS });
-          return ip;
-        }
+        const { ip, ttl } = await Promise.any(providers.map(queryProvider));
+        if (this.dnsCache.size >= 512) this.dnsCache.delete(this.dnsCache.keys().next().value);
+        this.dnsCache.set(hostname, { ip, expiresAt: Date.now() + Math.min(DNS_CACHE_TTL_MS, Math.max(0, Number(ttl) || 0) * 1000) });
+        return ip;
       } catch {}
 
       return new Promise((resolve, reject) => {
-        dns.lookup(hostname, { family: 4 }, (err, address) => {
+        dns.lookup(hostname, (err, address) => {
           if (err || !address) return reject(err || new Error('DNS lookup failed'));
-          this.dnsCache.set(hostname, { ip: address, expiresAt: Date.now() + 60000 });
           resolve(address);
         });
       });
@@ -106,30 +107,43 @@ class BuiltinBypassProxy {
     }
   }
 
-  writeFragmentedClientHello(remoteSocket, chunk) {
+  async resolvePublicHost(hostname) {
+    const ip = await this.resolveViaDoH(hostname);
+    const v4 = netSocket.isIPv4(ip) && ip.split('.').map(Number);
+    const prohibited = v4
+      ? v4[0] === 0 || v4[0] === 10 || v4[0] === 127 || v4[0] >= 224 ||
+        (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127) ||
+        (v4[0] === 169 && v4[1] === 254) || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) ||
+        (v4[0] === 192 && v4[1] === 168) || (v4[0] === 198 && [18, 19].includes(v4[1]))
+      : !/^[23][0-9a-f]{3}:/i.test(ip);
+    if (prohibited) throw new Error('Proxy target must be a public host');
+    return ip;
+  }
+
+  writeFragmentedClientHello(remoteSocket, chunk, onComplete) {
     if (!chunk || chunk.length < 16 || chunk[0] !== 0x16) {
-      remoteSocket.write(chunk);
+      remoteSocket.write(chunk, onComplete);
       return;
     }
-    const splitAt = Math.min(8, Math.floor(chunk.length / 2));
-    const first = chunk.subarray(0, splitAt);
-    const rest = chunk.subarray(splitAt);
-    remoteSocket.write(first);
+    remoteSocket.write(chunk.subarray(0, 8));
     setImmediate(() => {
-      if (!remoteSocket.destroyed) {
-        remoteSocket.write(rest);
-      }
+      if (!remoteSocket.destroyed) remoteSocket.write(chunk.subarray(8), onComplete);
     });
   }
 
   async handleConnect(req, clientSocket, head) {
-    const [rawHost, rawPort] = (req.url || '').split(':');
-    const hostname = rawHost;
-    const port = parseInt(rawPort || '443', 10) || 443;
+    const destination = /^(?:\[([^\]]+)\]|([^:/\s]+)):(\d+)$/.exec(req.url || '');
+    if (!destination || destination[3] !== '443') {
+      clientSocket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const hostname = destination[1] || destination[2];
+    const port = 443;
+    clientSocket.on('error', () => clientSocket.destroy());
 
     let remoteSocket = null;
     try {
-      const targetIp = await this.resolveViaDoH(hostname);
+      const targetIp = await this.resolvePublicHost(hostname);
       if (clientSocket.destroyed) return;
       remoteSocket = netSocket.connect({ host: targetIp, port });
       remoteSocket.setNoDelay(true);
@@ -157,23 +171,14 @@ class BuiltinBypassProxy {
         }
         clientSocket.write('HTTP/1.1 200 Connection Established\r\nProxy-Agent: SoundCloud-Builtin-Bypass\r\n\r\n');
 
-        let firstClientPacket = true;
-        const forwardChunk = (data) => {
-          if (remoteSocket.destroyed) return;
-          if (firstClientPacket && port === 443) {
-            firstClientPacket = false;
-            this.writeFragmentedClientHello(remoteSocket, data);
-          } else {
-            firstClientPacket = false;
-            remoteSocket.write(data);
-          }
+        const forward = (chunk) => {
+          clientSocket.pause();
+          this.writeFragmentedClientHello(remoteSocket, chunk, () => {
+            if (!remoteSocket.destroyed && !clientSocket.destroyed) clientSocket.pipe(remoteSocket);
+          });
         };
-
-        if (head && head.length > 0) {
-          forwardChunk(head);
-        }
-
-        clientSocket.on('data', forwardChunk);
+        if (head?.length) forward(head);
+        else clientSocket.once('data', forward);
         remoteSocket.pipe(clientSocket);
       });
 
@@ -196,10 +201,15 @@ class BuiltinBypassProxy {
   async handleHttpRequest(clientReq, clientRes) {
     try {
       const targetUrl = new URL(clientReq.url);
-      const targetIp = await this.resolveViaDoH(targetUrl.hostname);
+      if (targetUrl.protocol !== 'http:' || targetUrl.username || targetUrl.password || targetUrl.port) {
+        clientRes.writeHead(400).end();
+        return;
+      }
+      const targetIp = await this.resolvePublicHost(targetUrl.hostname.replace(/^\[|\]$/g, ''));
       if (clientRes.destroyed) return;
       const headers = { ...clientReq.headers };
-      delete headers['proxy-connection'];
+      for (const name of (headers.connection || '').split(',')) delete headers[name.trim().toLowerCase()];
+      for (const name of ['connection', 'proxy-connection', 'proxy-authorization', 'keep-alive', 'upgrade']) delete headers[name];
       headers.host = targetUrl.host;
 
       const proxyReq = http.request(
@@ -212,6 +222,7 @@ class BuiltinBypassProxy {
           timeout: 20000,
         },
         (proxyRes) => {
+          proxyRes.on('error', () => clientRes.destroy());
           clientRes.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
           proxyRes.pipe(clientRes);
         }
@@ -231,6 +242,12 @@ class BuiltinBypassProxy {
   }
 
   async start(preferredPort = 8899) {
+    if (this.pendingStart) return this.pendingStart;
+    this.pendingStart = this.startServer(preferredPort).finally(() => { this.pendingStart = null; });
+    return this.pendingStart;
+  }
+
+  async startServer(preferredPort) {
     if (this.running && this.server) {
       return { success: true, port: this.port, proxy: `http://127.0.0.1:${this.port}` };
     }
@@ -313,15 +330,12 @@ function checkTcpPort(port, host = '127.0.0.1', timeoutMs = 400) {
 }
 
 function parseProxyHostPort(rule) {
-  if (!rule || typeof rule !== 'string') return null;
-  const cleaned = rule.trim();
-  const match =
-    cleaned.match(/^(?:https?|socks5?|socks5h?):\/\/([^:/]+):(\d+)$/i) ||
-    cleaned.match(/^([^:/]+):(\d+)$/);
-  if (match) {
-    return { host: match[1], port: parseInt(match[2], 10) };
-  }
-  return null;
+  if (typeof rule !== 'string') return null;
+  const match = /^(?:(https?|socks[45])\:\/\/)?(\[[0-9a-f:]+\]|[a-z0-9._-]+):(\d{1,5})$/i.exec(rule.trim());
+  const port = Number(match?.[3]);
+  if (!match || port < 1 || port > 65535) return null;
+  const protocol = (match[1] || 'http').toLowerCase();
+  return { host: match[2].replace(/^\[|\]$/g, ''), port, rule: `${protocol}://${match[2]}:${port}` };
 }
 
 function detectSystemVpnInterfaces() {
@@ -362,13 +376,13 @@ function detectSystemVpnInterfaces() {
 async function detectLocalProxy() {
   const foundCandidates = [];
   const homeDir = os.homedir();
-  const appData = process.env.APPDATA || '';
+  const appData = process.env.APPDATA;
 
   const configDirs = [
-    path.join(appData, 'io.github.clash-verge-rev.clash-verge-rev'),
-    path.join(appData, 'clash-verge-rev'),
-    path.join(appData, 'clash_verge'),
-    path.join(appData, 'Clash Verge'),
+    appData && path.join(appData, 'io.github.clash-verge-rev.clash-verge-rev'),
+    appData && path.join(appData, 'clash-verge-rev'),
+    appData && path.join(appData, 'clash_verge'),
+    appData && path.join(appData, 'Clash Verge'),
     path.join(homeDir, '.config', 'clash-verge-rev'),
     path.join(homeDir, '.config', 'clash'),
     path.join(homeDir, '.config', 'mihomo'),
@@ -382,7 +396,7 @@ async function detectLocalProxy() {
       try {
         const content = fs.readFileSync(filePath, 'utf-8');
         const matches = [
-          ...content.matchAll(/(?:verge_mixed_port|mixed-port|verge_port|port):\s*(\d+)/g),
+          ...content.matchAll(/^(?:verge_mixed_port|mixed-port|verge_port|port):[ \t]*(\d+)/gm),
         ];
         for (const m of matches) {
           const port = parseInt(m[1], 10);

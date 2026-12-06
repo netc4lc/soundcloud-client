@@ -76,6 +76,7 @@ export default function DesktopOverlay() {
   const progressBarRef = useRef<HTMLDivElement>(null);
   const cancelGestureRef = useRef<(() => void) | null>(null);
   const isWindows = window.electronAPI?.platform === 'win32';
+  const nativeDrag = window.electronAPI?.overlayNativeDrag;
   const padding = isWindows ? layout.windowsPadding : layout.defaultPadding;
   const cardHeight = (mode === 'compact' ? layout.compactHeight : layout.expandedHeight)
     + (isSettingsOpen ? layout.settingsHeight : 0);
@@ -161,10 +162,11 @@ export default function DesktopOverlay() {
   };
 
   const handleResizeStart = (event: React.PointerEvent<HTMLElement>, edge: 'left' | 'right') => {
-    const startX = event.screenX;
+    const startX = nativeDrag ? event.clientX : event.screenX;
     let lastWidth = cardWidth;
     startGesture(event, (moveEvent) => {
-      const delta = (moveEvent.screenX - startX) * (edge === 'left' ? -1 : 1);
+      const x = nativeDrag ? moveEvent.clientX : moveEvent.screenX;
+      const delta = (x - startX) * (edge === 'left' ? -1 : 1);
       const width = Math.max(layout.minWidth, Math.min(layout.maxWidth, Math.round(cardWidth + delta)));
       if (width === lastWidth) return;
       lastWidth = width;
@@ -342,7 +344,8 @@ export default function DesktopOverlay() {
         >
 
           <div
-            onPointerDown={handleDragStart}
+            onPointerDown={nativeDrag ? undefined : handleDragStart}
+            style={nativeDrag ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}
             className="flex h-6 w-5 shrink-0 touch-none cursor-grab items-center justify-center rounded text-zinc-500 transition-colors hover:text-white active:cursor-grabbing"
             title={t('overlayDragTip')}
           >

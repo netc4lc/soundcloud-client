@@ -19,24 +19,43 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 }) => {
   const [playlists, setPlaylists] = useState<Playlist[]>(() => soundcloudApi.getCustomPlaylists());
   const [newTitle, setNewTitle] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   if (!isOpen || !track) return null;
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const created = soundcloudApi.createCustomPlaylist(newTitle, track);
-    setPlaylists(soundcloudApi.getCustomPlaylists());
-    setNewTitle('');
-    onAdded?.(created.title);
-    onClose();
+    if (!newTitle.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const created = await soundcloudApi.createCustomPlaylist(newTitle, track);
+      setPlaylists(soundcloudApi.getCustomPlaylists());
+      setNewTitle('');
+      onAdded?.(created.title);
+      onClose();
+    } catch {
+      setError('Не удалось создать плейлист');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleAdd = (pl: Playlist) => {
-    soundcloudApi.addTrackToCustomPlaylist(pl.id, track);
-    setPlaylists(soundcloudApi.getCustomPlaylists());
-    onAdded?.(pl.title);
-    onClose();
+  const handleAdd = async (pl: Playlist) => {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (!await soundcloudApi.addTrackToCustomPlaylist(pl.id, track)) throw new Error('Playlist unavailable');
+      setPlaylists(soundcloudApi.getCustomPlaylists());
+      onAdded?.(pl.title);
+      onClose();
+    } catch {
+      setError('Не удалось добавить трек');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -64,6 +83,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
           </button>
         </div>
 
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         <form onSubmit={handleCreate} className="flex gap-2">
           <input
             type="text"
@@ -72,7 +92,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
             placeholder="Название нового плейлиста..."
             className="flex-1 rounded-sc border border-sc-border bg-sc-bg px-3 py-1.5 text-xs text-white placeholder:text-sc-text-tertiary focus:border-sc-accent focus:outline-none"
           />
-          <Button type="submit" size="sm" variant="primary" icon={<Plus size={13} />}>
+          <Button type="submit" disabled={saving} size="sm" variant="primary" icon={<Plus size={13} />}>
             Создать
           </Button>
         </form>
@@ -88,6 +108,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
               return (
                 <button
                   key={pl.id}
+                  disabled={saving}
                   onClick={() => handleAdd(pl)}
                   className="w-full flex items-center justify-between p-2.5 rounded-sc border border-sc-border bg-sc-surface-2/60 hover:bg-sc-hover hover:border-sc-accent/50 transition-colors text-left"
                 >

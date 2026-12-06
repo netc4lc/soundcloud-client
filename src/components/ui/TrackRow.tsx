@@ -3,6 +3,7 @@ import { Play, Pause, Heart, Download } from 'lucide-react';
 import { Track } from '@/types';
 import { formatTime } from '@/services/utils';
 import { IconButton } from './IconButton';
+import { PlayingBars } from './PlayingBars';
 import { TrackActionMenu } from '@/components/TrackActionMenu';
 import { clsx } from 'clsx';
 
@@ -41,8 +42,8 @@ export const TrackRow: React.FC<TrackRowProps> = ({
       )}
     >
       {showIndex && typeof index === 'number' && (
-        <span className="w-5 text-center text-xs text-sc-text-tertiary font-mono group-hover:hidden">
-          {index + 1}
+        <span className="w-5 flex items-center justify-center text-xs text-sc-text-tertiary font-mono group-hover:hidden">
+          {isActive && isPlaying ? <PlayingBars /> : index + 1}
         </span>
       )}
 
@@ -84,7 +85,7 @@ export const TrackRow: React.FC<TrackRowProps> = ({
         <span
           onClick={(e) => {
             e.stopPropagation();
-            onArtistClick?.(track.artist);
+            onArtistClick?.(track.artistId ? String(track.artistId) : track.artist);
           }}
           className="text-xs text-sc-text-secondary truncate hover:text-white cursor-pointer hover:underline"
         >

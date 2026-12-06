@@ -72,9 +72,13 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
       try {
         const result = await window.electronAPI.openLoginWindow();
         if (result.success && result.token) {
-          authService.setSession(result.token, result.clientId);
-          const user = await soundcloudApi.getCurrentUser();
-          if (user) authService.setUser(user);
+          const { user, unauthorized } = await soundcloudApi.validateCurrentSession({ token: result.token, clientId: result.clientId || '' });
+          if (!user) {
+            setError(t(unauthorized ? 'loginTokenInvalid' : 'loginTokenUnverified'));
+            return;
+          }
+          authService.setSession(result.token, result.clientId, user);
+          await authService.whenStored();
           onLoginSuccess();
           onClose();
         } else {
@@ -94,14 +98,12 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
     setSyncing(true);
     setError('');
     try {
-      const res = await authService.syncSessionFromCookies();
-      if (res.success && res.token) {
-        const user = await soundcloudApi.getCurrentUser();
-        if (user) authService.setUser(user);
+      const res = await soundcloudApi.syncSessionFromCookies();
+      if (res.success) {
         onLoginSuccess();
         onClose();
       } else {
-        setError(res.error || 'Активная сессия не обнаружена. Воспользуйтесь входом через браузер.');
+        setError(res?.error || 'Активная сессия не обнаружена. Воспользуйтесь входом через браузер.');
       }
     } catch (err: any) {
       setError(err?.message || 'Не удалось синхронизировать сессию.');
@@ -128,6 +130,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
         return;
       }
       authService.setSession(cleanToken, clientId.trim(), user);
+      await authService.whenStored();
       onLoginSuccess();
       onClose();
     } catch {
@@ -137,9 +140,13 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess, required =
     }
   };
 
-  const handleLogout = () => {
-    authService.logout();
-    window.location.reload();
+  const handleLogout = async () => {
+    try {
+      await authService.logout();
+      window.location.reload();
+    } catch {
+      setError(t('loginNetworkError'));
+    }
   };
 
   const isAuth = authService.isAuthenticated();

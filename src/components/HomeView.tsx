@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Track, Playlist, MixedSection, MixedSectionItem } from '@/types';
 import { soundcloudApi } from '@/services/api';
+import { authService } from '@/services/auth';
 import { formatRelativeTime } from '@/services/utils';
 import { useI18n } from '@/services/i18n';
 import {
@@ -23,6 +24,7 @@ import {
   Disc3,
 } from 'lucide-react';
 import TrackList from './TrackList';
+import { PlayingBars } from './ui/PlayingBars';
 
 interface HomeViewProps {
   currentTrackId: number | null;
@@ -195,11 +197,13 @@ export default function HomeView({
 
   const isMountedRef = useRef(true);
   const inFlightRef = useRef(false);
+  const hasMixedRef = useRef(mixedSections.length > 0);
+  hasMixedRef.current = mixedSections.length > 0;
 
   const loadAllData = useCallback(async (initial = false, forceRefresh = false) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    if (initial && mixedSections.length === 0) setLoading(true);
+    if (initial && !hasMixedRef.current) setLoading(true);
 
     try {
 
@@ -257,11 +261,11 @@ export default function HomeView({
       if (isMountedRef.current) setLoading(false);
       inFlightRef.current = false;
     }
-  }, [mixedSections.length]);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
-    loadAllData(true);
+    void loadAllData(true);
 
     const unsubLikes = soundcloudApi.subscribeLikes((trackId, isLiked) => {
       setCharts((prev) =>
@@ -283,15 +287,25 @@ export default function HomeView({
       );
     });
 
+    const unsubAuth = authService.subscribe(() => {
+      void loadAllData(false, true);
+    });
+
+    const unsubResume = window.electronAPI?.onAppResumed?.(() => {
+      void loadAllData(false, true);
+    });
+
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadAllData(false, false);
+        void loadAllData(false, false);
       }
     }, 60000);
 
     return () => {
       isMountedRef.current = false;
       unsubLikes();
+      unsubAuth();
+      unsubResume?.();
       clearInterval(interval);
     };
   }, [loadAllData]);
@@ -416,7 +430,7 @@ export default function HomeView({
                 <p className="text-sm text-sc-text-secondary mt-1 font-medium flex flex-wrap items-center justify-center md:justify-start gap-1.5">
                   <span
                     className="text-white hover:underline cursor-pointer"
-                    onClick={() => navigate(`/artist/${encodeURIComponent(heroTrack.artist)}`)}
+                    onClick={() => navigate(`/artist/${encodeURIComponent(heroTrack.artistId ? String(heroTrack.artistId) : heroTrack.artist)}`)}
                   >
                     {heroTrack.artist}
                   </span>
@@ -535,7 +549,14 @@ export default function HomeView({
 
                   <div className="space-y-0.5 min-w-0">
                     <h4
-                      className={`text-xs font-bold truncate leading-snug ${
+                      onClick={() => {
+                        if (item.track) {
+                          navigate(`/tracks/${item.track.id}`);
+                        } else {
+                          void handlePlayMixedItem(item, section.items);
+                        }
+                      }}
+                      className={`text-xs font-bold truncate leading-snug cursor-pointer hover:underline ${
                         isCurrent ? 'text-sc-accent' : 'text-white group-hover:text-sc-accent'
                       }`}
                       title={item.title}
@@ -548,7 +569,10 @@ export default function HomeView({
                         className="text-[11px] text-sc-text-secondary truncate hover:text-white cursor-pointer"
                         onClick={(e) => {
                           e.stopPropagation();
-                          navigate(`/artist/${encodeURIComponent(item.authorName || '')}`);
+                          const target = item.track?.artistId
+                            ? String(item.track.artistId)
+                            : item.authorPermalink || item.authorName || '';
+                          if (target) navigate(`/artist/${encodeURIComponent(target)}`);
                         }}
                       >
                         {item.authorName}
@@ -626,11 +650,11 @@ export default function HomeView({
                 }`}
               >
                 <span
-                  className={`w-5 text-center text-xs font-black ${
+                  className={`w-5 flex items-center justify-center text-xs font-black ${
                     idx < 3 ? 'text-sc-accent' : 'text-sc-text-secondary'
                   }`}
                 >
-                  {idx + 1}
+                  {showPlay ? <PlayingBars /> : idx + 1}
                 </span>
 
                 <div className="relative group/cover shrink-0">

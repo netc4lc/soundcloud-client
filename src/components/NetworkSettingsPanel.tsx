@@ -74,9 +74,10 @@ export const NetworkSettingsPanel: React.FC = () => {
     setTestResult(null);
     try {
       const res = await window.electronAPI.setNetworkMode(mode, manualProxy);
-      if (res?.status) {
-        setStatus(res.status);
-      }
+      if (res?.status) setStatus(res.status);
+      if (!res?.success) setTestResult({ ok: false, msg: res?.error || 'Не удалось применить прокси' });
+    } catch (error) {
+      setTestResult({ ok: false, msg: error instanceof Error ? error.message : 'Не удалось применить прокси' });
     } finally {
       setSwitching(false);
     }
@@ -92,7 +93,7 @@ export const NetworkSettingsPanel: React.FC = () => {
       if (res?.success) {
         setTestResult({
           ok: true,
-          msg: `Сайт SoundCloud доступен (HTTPS, ${res.latency} мс)`,
+          msg: `API SoundCloud ответил по HTTPS (HTTP ${res.status}, ${res.latency} мс)`,
         });
       } else {
         setTestResult({

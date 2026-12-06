@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Radio,
@@ -61,29 +61,54 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [repostedMap, setRepostedMap] = useState<Record<number, boolean>>({});
-  const isAuth = authService.isAuthenticated();
+  const [isAuth, setIsAuth] = useState(() => authService.isAuthenticated());
 
+  useEffect(() => {
+    return authService.subscribe((session) => {
+      setIsAuth(Boolean(session.oauthToken && session.oauthToken.trim().length > 0));
+    });
+  }, []);
+
+  const feedRequest = useRef<AbortController>();
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [usingFallbackFeed, setUsingFallbackFeed] = useState(false);
   const loadFeed = useCallback(
     async (cursor?: string) => {
       const isMore = Boolean(cursor);
+      feedRequest.current?.abort();
+      const request = new AbortController();
+      feedRequest.current = request;
+      setPageError(null);
       if (isMore) setLoadingMore(true);
       else {
+        setUsingFallbackFeed(false);
         setLoading(true);
         setError(null);
       }
 
       try {
         if (isAuth) {
-          const res = await soundcloudApi.getStreamPaginated(cursor, 25);
-          if (res.items.length > 0) {
-            setFeedItems((prev) => (isMore ? [...prev, ...res.items] : res.items));
+          const res = await soundcloudApi.getStreamPaginated(cursor, 25, request.signal);
+          if (request.signal.aborted) return;
+          if (res.items.length > 0 || isMore) {
+            setFeedItems((prev) => isMore ? [...new Map([...prev, ...res.items].map((item) => [item.id, item])).values()] : res.items);
             setNextCursor(res.nextCursor);
             return;
           }
+          setUsingFallbackFeed(true);
         }
         if (!isMore) {
-          const trending = await soundcloudApi.getTrending(35);
-          const fallbackItems: StreamFeedItem[] = trending.map((tr) => ({
+          const [trending, releases] = await Promise.allSettled([
+            soundcloudApi.getTrending(30),
+            soundcloudApi.getNewReleases(),
+          ]);
+          if (request.signal.aborted) return;
+          const combined = [
+            ...(trending.status === 'fulfilled' ? trending.value : []),
+            ...(releases.status === 'fulfilled' ? releases.value : []),
+          ];
+          const unique = [...new Map(combined.map((tr) => [tr.id, tr])).values()].slice(0, 40);
+          const fallbackItems: StreamFeedItem[] = unique.map((tr) => ({
             id: `trending-${tr.id}`,
             type: 'track',
             createdAt: tr.created_at || new Date().toISOString(),
@@ -96,10 +121,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
           setNextCursor(undefined);
         }
       } catch (err: any) {
-        if (!isMore) setError(err?.message || 'Failed to load feed');
+        if (!request.signal.aborted) {
+          (isMore ? setPageError : setError)(err?.message || 'Failed to load feed');
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (!request.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [isAuth]
@@ -116,7 +145,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
         )
       );
     });
-    return () => unsubLikes();
+    return () => {
+      feedRequest.current?.abort();
+      unsubLikes();
+    };
   }, [loadFeed]);
 
   const filteredItems = useMemo(() => {
@@ -130,8 +162,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
     [filteredItems]
   );
 
-  const handleToggleRepost = (track: Track) => {
-    const next = soundcloudApi.toggleRepost(track);
+  const handleToggleRepost = async (track: Track) => {
+    const next = await soundcloudApi.toggleRepost(track).catch(() => undefined);
+    if (next === undefined) return;
     setRepostedMap((prev) => ({ ...prev, [track.id]: next }));
   };
 
@@ -144,7 +177,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
             <h1 className="text-2xl font-bold text-white tracking-tight">{t('feedTitle')}</h1>
           </div>
           <p className="text-xs text-sc-text-secondary mt-1">
-            {isAuth ? t('feedAuthSubtitle') : t('feedGuestSubtitle')}
+            {usingFallbackFeed
+              ? t('feedFallbackSubtitle')
+              : isAuth
+              ? t('feedAuthSubtitle')
+              : t('feedGuestSubtitle')}
           </p>
         </div>
 
@@ -442,6 +479,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
             );
           })}
 
+          {pageError && <p role="alert" className="text-sm text-red-400">{pageError}</p>}
           {nextCursor && (
             <div className="flex justify-center pt-2">
               <Button

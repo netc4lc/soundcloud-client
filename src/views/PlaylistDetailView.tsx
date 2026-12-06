@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Play, Download, Heart, ListMusic, Loader2 } from 'lucide-react';
+import { ArrowLeft, Play, Download, Heart, ListMusic, Loader2, Shuffle, Disc3 } from 'lucide-react';
 import { Track, Playlist } from '@/types';
 import { soundcloudApi } from '@/services/api';
 import { useI18n } from '@/services/i18n';
 import TrackList from '@/components/TrackList';
+import { ErrorState } from '@/components/ui/ErrorState';
 
 interface PlaylistDetailViewProps {
   currentTrackId: number | null;
@@ -34,39 +35,87 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   const location = useLocation();
   const { id } = useParams<{ id: string }>();
 
-  const [playlist, setPlaylist] = useState<Playlist | null>(
-    (location.state as { playlist?: Playlist })?.playlist ?? null
-  );
-  const [loading, setLoading] = useState(!playlist || playlist.tracks.length === 0);
+  const initialPreview = (() => {
+    const candidate = (location.state as { playlist?: Playlist })?.playlist;
+    return candidate && String(candidate.id) === id ? candidate : null;
+  })();
+
+  const [playlist, setPlaylist] = useState<Playlist | null>(initialPreview);
+  const [loading, setLoading] = useState(!initialPreview);
+  const [tracksLoading, setTracksLoading] = useState(!initialPreview || initialPreview.tracks.length === 0);
+  const [error, setError] = useState<string | null>(null);
   const [liked, setLiked] = useState(() =>
-    playlist ? soundcloudApi.isPlaylistLiked(playlist.id) : false
+    initialPreview ? soundcloudApi.isPlaylistLiked(initialPreview.id) : false
   );
 
-  useEffect(() => {
-    if (playlist) {
-      setLiked(soundcloudApi.isPlaylistLiked(playlist.id));
-    }
-    if (playlist && playlist.tracks.length > 0) {
+  const loadDetails = useCallback(async (activeCheck: () => boolean) => {
+    if (!id) {
       setLoading(false);
+      setTracksLoading(false);
       return;
     }
+    setError(null);
+    setTracksLoading(true);
+    try {
+      const detailed = await soundcloudApi.getPlaylistDetails(id);
+      if (!activeCheck()) return;
+      if (detailed) {
+        setPlaylist(detailed);
+        setLiked(soundcloudApi.isPlaylistLiked(detailed.id));
+      } else if (!playlist) {
+        setError(t('noTracks'));
+      }
+    } catch (err: any) {
+      if (activeCheck() && !playlist) {
+        setError(err?.message || t('networkError'));
+      }
+    } finally {
+      if (activeCheck()) {
+        setLoading(false);
+        setTracksLoading(false);
+      }
+    }
+  }, [id, t]);
 
-    const numericId = Number(id);
-    const lookupId = !isNaN(numericId) && numericId > 0 ? numericId : id;
-    if (!lookupId) return;
+  useEffect(() => {
+    let active = true;
+    const candidate = (location.state as { playlist?: Playlist })?.playlist;
+    const preview = candidate && String(candidate.id) === id ? candidate : null;
+    setPlaylist(preview);
+    setLiked(id ? soundcloudApi.isPlaylistLiked(id) : false);
+    setLoading(!preview);
+    setTracksLoading(!preview || preview.tracks.length === 0);
+    setError(null);
 
-    setLoading(true);
-    soundcloudApi
-      .getPlaylistDetails(lookupId)
-      .then((detailed) => {
-        if (detailed) {
-          setPlaylist(detailed);
-          setLiked(soundcloudApi.isPlaylistLiked(detailed.id));
+    if (id) {
+      void (async () => {
+        try {
+          const detailed = await soundcloudApi.getPlaylistDetails(id);
+          if (!active) return;
+          if (detailed) {
+            setPlaylist(detailed);
+            setLiked(soundcloudApi.isPlaylistLiked(detailed.id));
+          } else if (!preview) {
+            setError(t('noTracks'));
+          }
+        } catch (err: any) {
+          if (active && !preview) {
+            setError(err?.message || t('networkError'));
+          }
+        } finally {
+          if (active) {
+            setLoading(false);
+            setTracksLoading(false);
+          }
         }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [id]);
+      })();
+    } else {
+      setLoading(false);
+      setTracksLoading(false);
+    }
+
+    return () => { active = false; };
+  }, [id, location.state, t]);
 
   if (loading) {
     return (
@@ -79,16 +128,22 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
 
   if (!playlist) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 gap-4 text-sc-text-secondary">
-        <ListMusic size={48} className="opacity-30" />
-        <span className="text-sm">{t('noTracks')}</span>
-        <button
-          onClick={() => navigate(-1)}
-          className="flex items-center gap-2 text-xs font-semibold text-sc-accent hover:underline"
-        >
-          <ArrowLeft size={14} />
-          {t('back')}
-        </button>
+      <div className="p-8 max-w-4xl mx-auto">
+        {error ? (
+          <ErrorState message={error} onRetry={() => void loadDetails(() => true)} />
+        ) : (
+          <div className="flex flex-col items-center justify-center h-64 gap-4 text-sc-text-secondary">
+            <ListMusic size={48} className="opacity-30" />
+            <span className="text-sm">{t('noTracks')}</span>
+            <button
+              onClick={() => navigate(-1)}
+              className="flex items-center gap-2 text-xs font-semibold text-sc-accent hover:underline"
+            >
+              <ArrowLeft size={14} />
+              {t('back')}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -100,6 +155,12 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
     hours > 0
       ? `${hours} ${t('hoursShort')} ${minutes} ${t('minShort')}`
       : `${minutes} ${t('minShort')}`;
+
+  const handleShufflePlay = () => {
+    if (playlist.tracks.length === 0) return;
+    const shuffled = [...playlist.tracks].sort(() => Math.random() - 0.5);
+    onTrackPlay(shuffled[0], shuffled);
+  };
 
   return (
     <div className="p-4 md:p-6 space-y-6">
@@ -121,13 +182,14 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
           />
         ) : (
           <div className="h-44 w-44 rounded-sc bg-sc-bg border border-sc-border flex items-center justify-center text-sc-text-secondary shrink-0">
-            <ListMusic size={48} className="opacity-40" />
+            {playlist.isAlbum ? <Disc3 size={48} className="opacity-40" /> : <ListMusic size={48} className="opacity-40" />}
           </div>
         )}
 
         <div className="flex-1 min-w-0 space-y-2 text-center md:text-left">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-sc-accent">
-            {t('playlistUpper')}
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sc-accent">
+            {playlist.isAlbum ? <Disc3 size={12} /> : <ListMusic size={12} />}
+            {playlist.isAlbum ? t('albumBadge') : t('playlistUpper')}
           </span>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight leading-tight">
             {playlist.title}
@@ -135,23 +197,40 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
           <p className="text-xs text-sc-text-secondary">
             {playlist.artist && (
               <>
-                <strong className="text-white">{playlist.artist}</strong>
+                <strong
+                  onClick={() => {
+                    const target = playlist.artistId ? String(playlist.artistId) : playlist.artist;
+                    navigate(`/artist/${encodeURIComponent(target)}`);
+                  }}
+                  className="text-white hover:text-sc-accent hover:underline cursor-pointer"
+                >
+                  {playlist.artist}
+                </strong>
                 {' • '}
               </>
             )}
-            {playlist.tracks.length} {t('tracksCount')}
+            {playlist.tracks.length || playlist.trackCount || 0} {t('tracksCount')}
             {totalSeconds > 0 && <> • {durationText}</>}
           </p>
 
           <div className="pt-3 flex flex-wrap items-center justify-center md:justify-start gap-3">
             {playlist.tracks.length > 0 && (
-              <button
-                onClick={() => onTrackPlay(playlist.tracks[0], playlist.tracks)}
-                className="inline-flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 active:scale-95"
-              >
-                <Play size={16} fill="currentColor" />
-                {t('playAll')}
-              </button>
+              <>
+                <button
+                  onClick={() => onTrackPlay(playlist.tracks[0], playlist.tracks)}
+                  className="inline-flex items-center gap-2 rounded-full bg-sc-accent px-6 py-2.5 text-sm font-bold text-sc-text-on-accent hover:bg-sc-accent-hover transition-colors shadow-lg shadow-sc-accent/25 active:scale-95"
+                >
+                  <Play size={16} fill="currentColor" />
+                  {t('playAll')}
+                </button>
+                <button
+                  onClick={handleShufflePlay}
+                  className="inline-flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface px-4 py-2.5 text-sm font-medium text-white hover:bg-sc-hover hover:border-sc-border-strong transition-colors active:scale-95"
+                >
+                  <Shuffle size={15} />
+                  {t('shuffle')}
+                </button>
+              </>
             )}
             {onDownloadAll && (
               <button
@@ -168,7 +247,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               </button>
             )}
             <button
-              onClick={() => setLiked(soundcloudApi.toggleLikePlaylist(playlist.id))}
+              onClick={() => { void soundcloudApi.toggleLikePlaylist(playlist.id).then(setLiked).catch(() => {}); }}
               className={`inline-flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface px-4 py-2.5 text-sm font-medium hover:bg-sc-hover transition-colors active:scale-95 ${
                 liked ? 'text-sc-accent border-sc-accent/40' : 'text-white'
               }`}
@@ -189,6 +268,8 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
         downloadingIds={downloadingIds}
         onDownload={onDownload}
         onOpenComments={onOpenComments}
+        loading={tracksLoading && playlist.tracks.length === 0}
+        onRetry={() => void loadDetails(() => true)}
       />
     </div>
   );

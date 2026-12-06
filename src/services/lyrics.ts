@@ -1,3 +1,4 @@
+import { fetchPublicJson } from './network';
 import { LyricsData, LyricLine } from '@/types';
 
 export class LyricsService {
@@ -228,14 +229,17 @@ export class LyricsService {
     artistName: string,
     trackId?: number,
     trackDescription?: string,
-    durationSeconds?: number
+    durationSeconds?: number,
+    requestSignal?: AbortSignal
   ): Promise<LyricsData | null> {
     if (trackId) {
       const userSaved = this.getUserLyrics(trackId);
       if (userSaved) return userSaved;
     }
 
-    const cacheKey = `${artistName} - ${trackTitle}`.toLowerCase();
+    const cacheKey = JSON.stringify([trackId, artistName.toLowerCase(), trackTitle.toLowerCase(), durationSeconds]);
+    const deadline = AbortSignal.timeout(12000);
+    const signal = requestSignal ? AbortSignal.any([requestSignal, deadline]) : deadline;
     if (this.cache.has(cacheKey)) {
       return this.cache.get(cacheKey) || null;
     }
@@ -253,9 +257,7 @@ export class LyricsService {
           getUrl += `&duration=${Math.round(durationSeconds)}`;
         }
 
-        const res = await fetch(getUrl, {
-          headers: { 'User-Agent': 'SoundCloudDesktop/1.0' },
-        });
+        const res = await fetchPublicJson(getUrl, signal);
 
         if (res.ok) {
           const hit = await res.json();
@@ -282,7 +284,7 @@ export class LyricsService {
             return result;
           }
         }
-      } catch {}
+      } catch { if (signal.aborted) return null; }
     }
 
     for (const pair of candidatePairs) {
@@ -291,9 +293,7 @@ export class LyricsService {
 
       try {
         const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(query.trim())}`;
-        const res = await fetch(searchUrl, {
-          headers: { 'User-Agent': 'SoundCloudDesktop/1.0' },
-        });
+        const res = await fetchPublicJson(searchUrl, signal);
 
         if (res.ok) {
           const list = await res.json();
@@ -331,7 +331,7 @@ export class LyricsService {
             }
           }
         }
-      } catch {}
+      } catch { if (signal.aborted) return null; }
     }
 
     if (trackDescription) {
@@ -346,7 +346,7 @@ export class LyricsService {
       if (!pair.artist || !pair.title) continue;
       try {
         const ovhUrl = `https://api.lyrics.ovh/v1/${encodeURIComponent(pair.artist)}/${encodeURIComponent(pair.title)}`;
-        const res = await fetch(ovhUrl);
+        const res = await fetchPublicJson(ovhUrl, signal);
         if (res.ok) {
           const data = await res.json();
           if (data.lyrics && typeof data.lyrics === 'string') {
@@ -366,10 +366,9 @@ export class LyricsService {
             }
           }
         }
-      } catch {}
+      } catch { if (signal.aborted) return null; }
     }
 
-    this.cache.set(cacheKey, null);
     return null;
   }
 }

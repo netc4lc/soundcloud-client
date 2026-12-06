@@ -75,3 +75,158 @@ html.overlay-mode {
   background: radial-gradient(circle at center, transparent 40%, rgba(16, 16, 19, 0.92) 100%);
   pointer-events: none;
 }
+
+/* --- Ambient Aurora Orbs (Apple Music / Tidal inspired) --- */
+.sc-aurora-container {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  --sc-bass-scale: 1;
+  --sc-bass-opacity: 0.25;
+}
+
+.sc-aurora-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(110px);
+  will-change: transform, opacity;
+  transition: opacity 600ms ease;
+}
+
+.sc-aurora-orb-1 {
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  top: -12%;
+  left: -8%;
+  background: radial-gradient(circle, var(--sc-accent) 0%, transparent 70%);
+  opacity: calc(var(--sc-bass-opacity) * 0.55);
+  animation: sc-aurora-drift-1 22s ease-in-out infinite alternate;
+}
+
+.sc-aurora-orb-2 {
+  width: 44vw;
+  height: 44vw;
+  max-width: 620px;
+  max-height: 620px;
+  bottom: 4%;
+  right: -8%;
+  background: radial-gradient(circle, var(--sc-wave-active) 0%, transparent 72%);
+  opacity: calc(var(--sc-bass-opacity) * 0.45);
+  transform: scale(var(--sc-bass-scale));
+  animation: sc-aurora-drift-2 26s ease-in-out infinite alternate;
+}
+
+.sc-aurora-orb-3 {
+  width: 36vw;
+  height: 36vw;
+  max-width: 520px;
+  max-height: 520px;
+  top: 28%;
+  left: 34%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.55) 0%, transparent 72%);
+  opacity: calc(var(--sc-bass-opacity) * 0.3);
+  animation: sc-aurora-drift-3 30s ease-in-out infinite alternate;
+}
+
+@keyframes sc-aurora-drift-1 {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(8vw, 6vh, 0) scale(1.08); }
+  100% { transform: translate3d(3vw, 12vh, 0) scale(0.96); }
+}
+
+@keyframes sc-aurora-drift-2 {
+  0% { transform: translate3d(0, 0, 0) scale(var(--sc-bass-scale)); }
+  50% { transform: translate3d(-9vw, -5vh, 0) scale(calc(var(--sc-bass-scale) * 1.07)); }
+  100% { transform: translate3d(-4vw, -11vh, 0) scale(var(--sc-bass-scale)); }
+}
+
+@keyframes sc-aurora-drift-3 {
+  0% { transform: translate3d(0, 0, 0) scale(0.95); }
+  50% { transform: translate3d(-6vw, 7vh, 0) scale(1.08); }
+  100% { transform: translate3d(7vw, -5vh, 0) scale(1); }
+}
+
+/* --- Live Track Equalizer Bars --- */
+.sc-eq-bar {
+  height: 100%;
+  transform-origin: bottom;
+  will-change: transform;
+}
+
+.sc-eq-bar-1 {
+  animation: sc-eq-bounce 0.72s ease-in-out infinite alternate;
+}
+.sc-eq-bar-2 {
+  animation: sc-eq-bounce 0.54s ease-in-out 0.16s infinite alternate;
+}
+.sc-eq-bar-3 {
+  animation: sc-eq-bounce 0.82s ease-in-out 0.32s infinite alternate;
+}
+.sc-eq-bar-4 {
+  animation: sc-eq-bounce 0.62s ease-in-out 0.08s infinite alternate;
+}
+
+@keyframes sc-eq-bounce {
+  0% { transform: scaleY(0.22); }
+  45% { transform: scaleY(0.88); }
+  75% { transform: scaleY(0.45); }
+  100% { transform: scaleY(1); }
+}
+
+/* --- Smooth Page & Player Transitions --- */
+.sc-page-enter {
+  animation: sc-fade-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sc-fade-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sc-artwork-pulse {
+  animation: sc-cover-glow 2.4s ease-in-out infinite alternate;
+}
+
+.sc-slide-up {
+  animation: sc-slide-up-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sc-slide-up-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sc-cover-glow {
+  0% {
+    box-shadow: 0 0 12px -2px color-mix(in srgb, var(--sc-accent) 32%, transparent), 0 0 0 1px color-mix(in srgb, var(--sc-accent) 40%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 22px 2px color-mix(in srgb, var(--sc-accent) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--sc-accent) 70%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-aurora-orb,
+  .sc-eq-bar,
+  .sc-page-enter,
+  .sc-artwork-pulse,
+  .sc-slide-up {
+    animation: none !important;
+    transition: none !important;
+  }
+}

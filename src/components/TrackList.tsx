@@ -4,6 +4,7 @@ import { Track } from '@/types';
 import { formatTime, formatRelativeTime } from '@/services/utils';
 import { useI18n } from '@/services/i18n';
 import { TrackActionMenu } from './TrackActionMenu';
+import { PlayingBars } from './ui/PlayingBars';
 
 const trackColumns = 'grid grid-cols-[28px_minmax(0,1fr)_6rem_28px] items-center gap-2 md:grid-cols-[28px_minmax(0,1fr)_3.5rem_6rem_28px] xl:grid-cols-[28px_minmax(0,1fr)_minmax(5rem,0.35fr)_4rem_4.5rem_6rem_28px] xl:gap-4';
 
@@ -100,7 +101,7 @@ export default function TrackList({
                 className="grid h-7 w-7 place-items-center rounded-full text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sc-accent"
               >
                 <span aria-hidden="true" className={`row-start-1 col-start-1 text-sm group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:opacity-0 ${isCurrent ? 'font-bold text-sc-accent' : 'text-sc-text-secondary'}`}>
-                  {showPlay ? <Pause size={14} fill="currentColor" /> : index + 1}
+                  {showPlay ? <PlayingBars /> : index + 1}
                 </span>
                 <span aria-hidden="true" className="row-start-1 col-start-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                   {showPlay ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
@@ -124,7 +125,7 @@ export default function TrackList({
                     </Link>
                   </h4>
                   <Link
-                    to={`/artist/${encodeURIComponent(track.artist)}`}
+                    to={`/artist/${encodeURIComponent(track.artistId ? String(track.artistId) : track.artist)}`}
                     className="block truncate text-xs text-sc-text-secondary hover:text-white hover:underline xl:hidden"
                   >
                     {track.artist}
@@ -138,7 +139,7 @@ export default function TrackList({
               </div>
 
               <Link
-                to={`/artist/${encodeURIComponent(track.artist)}`}
+                to={`/artist/${encodeURIComponent(track.artistId ? String(track.artistId) : track.artist)}`}
                 className="hidden truncate text-xs text-sc-text-secondary hover:text-white hover:underline xl:block"
               >
                 {track.artist}

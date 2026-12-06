@@ -33,17 +33,8 @@ export class DownloaderService {
   }
 
   public async downloadTrack(track: Track, folderPath?: string): Promise<boolean> {
-    let chosenPath: string | null = null;
-    const sanitizedTitle = `${track.artist} - ${track.title}`.replace(/[\\/:*?"<>|]/g, '_').trim();
-    const defaultName = `${sanitizedTitle}.m4a`;
-
-    if (!folderPath && (window as any).electronAPI?.selectSaveFile) {
-      chosenPath = await (window as any).electronAPI.selectSaveFile(defaultName);
-      if (!chosenPath) {
-        return false;
-      }
-    }
-
+    if (this.downloads.get(track.id)?.status === 'downloading') return false;
+    const defaultName = `${track.artist} - ${track.title}`.replace(/[\\/:*?"<>|]/g, '_').trim();
     const item: DownloadItem = {
       id: Date.now(),
       trackId: track.id,
@@ -58,42 +49,56 @@ export class DownloaderService {
     this.notify();
 
     try {
-      const streamUrl = await soundcloudApi.getTrackStreamUrl(track);
-      if (!streamUrl) {
-        throw new Error('Stream URL not found');
-      }
+      const initial = await soundcloudApi.getTrackStreamCandidate(track);
+      if (initial.rateLimited) throw new Error('SoundCloud rate limit reached');
+      const candidate = initial.candidate;
+      if (!candidate || candidate.snipped) throw new Error('No complete audio stream available');
 
-      if ((window as any).electronAPI?.downloadTrack) {
-        const result = await (window as any).electronAPI.downloadTrack({
-          id: track.id,
+      const desktop = window.electronAPI;
+      if (desktop?.downloadTrack) {
+        const download = (source: typeof candidate) => desktop.downloadTrack({
           title: track.title,
           artist: track.artist,
-          artwork: track.artwork,
-          streamUrl,
-          destinationPath: chosenPath,
+          streamUrl: source.url,
+          protocol: source.protocol,
+          mimeType: source.mimeType,
           destinationFolder: folderPath,
         });
-
-        if (result.success) {
-          item.status = 'completed';
-          item.progress = 1;
-          item.filePath = result.filePath;
-        } else {
-          item.status = 'error';
-          item.error = result.error;
+        let result = await download(candidate);
+        if (!result.success && [401, 403, 404, 410].includes(result.status ?? 0)) {
+          const fresh = await soundcloudApi.getTrackStreamCandidate(track, 0, true);
+          if (fresh.candidate && !fresh.candidate.snipped) result = await download(fresh.candidate);
         }
+        if (result.canceled) {
+          this.downloads.delete(track.id);
+          this.notify();
+          return false;
+        }
+        if (!result.success) throw new Error(result.error || 'Download failed');
+        item.status = 'completed';
+        item.progress = 1;
+        item.filePath = result.filePath;
       } else {
-        const res = await fetch(streamUrl);
+        if (candidate.protocol === 'hls' || /\.m3u8(?:$|[?#])/i.test(candidate.url)) {
+          throw new Error('HLS downloads require the desktop app');
+        }
+        const res = await fetch(candidate.url, { credentials: 'omit', signal: AbortSignal.timeout(30000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const mime = res.headers.get('Content-Type')?.split(';')[0] || candidate.mimeType;
+        const suffixes: Record<string, string> = {
+          'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
+        };
+        const extension = suffixes[mime];
+        if (!extension) throw new Error('Unsupported browser audio format');
         const blob = await res.blob();
         const a = document.createElement('a');
         const url = URL.createObjectURL(blob);
         a.href = url;
-        a.download = defaultName;
+        a.download = `${defaultName}.${extension}`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
 
         item.status = 'completed';
         item.progress = 1;
@@ -112,8 +117,8 @@ export class DownloaderService {
     if (tracks.length === 0) return;
 
     let targetFolder: string | null = null;
-    if ((window as any).electronAPI?.selectDownloadFolder) {
-      targetFolder = await (window as any).electronAPI.selectDownloadFolder();
+    if (window.electronAPI?.selectDownloadFolder) {
+      targetFolder = await window.electronAPI.selectDownloadFolder();
       if (!targetFolder) {
         return;
       }

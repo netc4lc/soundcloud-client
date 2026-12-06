@@ -7,8 +7,13 @@ export class AuthService {
   private static instance: AuthService;
   private session: AuthSession | null = null;
   private listeners: Set<(session: AuthSession) => void> = new Set();
+  private sessionExpiredListeners: Set<() => void> = new Set();
   private refreshingPromise: Promise<string> | null = null;
+  private refreshingOAuthPromise: Promise<string | null> | null = null;
+  private lastOAuthRefreshFailureAt = 0;
+  private lastFailedStaleToken = '';
   private readyPromise: Promise<void>;
+  private storageTask: Promise<unknown> = Promise.resolve();
 
   private constructor() {
     this.loadSession();
@@ -45,15 +50,25 @@ export class AuthService {
     };
   }
 
-  private persistSession(): void {
-    if (!this.session) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.session));
-    } catch {}
-    if (typeof window !== 'undefined' && window.electronAPI?.saveAuthSession) {
-      window.electronAPI.saveAuthSession(this.session).catch(() => {});
+  private persistSession(): Promise<unknown> {
+    if (!this.session) return Promise.resolve();
+    const snapshot = { ...this.session };
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI;
+    if (bridge?.saveAuthSession) {
+      this.storageTask = this.storageTask.catch(() => {}).then(async () => {
+        try { await bridge.saveAuthSession!(snapshot); }
+        finally { this.removeLegacySession(); }
+      });
+      this.storageTask.catch(() => {});
+    } else {
+      this.removeLegacySession();
     }
     this.notify();
+    return this.storageTask;
+  }
+
+  private removeLegacySession(): void {
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
   }
 
   private notify(): void {
@@ -72,47 +87,110 @@ export class AuthService {
     };
   }
 
-  private async initAutoSync(): Promise<void> {
-    if (typeof window === 'undefined') return;
+  public subscribeSessionExpired(cb: () => void): () => void {
+    this.sessionExpiredListeners.add(cb);
+    return () => {
+      this.sessionExpiredListeners.delete(cb);
+    };
+  }
 
-    if (!this.isAuthenticated() && window.electronAPI?.loadAuthSession) {
+  private notifySessionExpired(): void {
+    for (const cb of this.sessionExpiredListeners) {
       try {
-        const savedFile = await window.electronAPI.loadAuthSession();
-        if (savedFile?.oauthToken) {
-          this.session = {
-            oauthToken: savedFile.oauthToken,
-            clientId: savedFile.clientId || this.getClientId(),
-            user: savedFile.user,
-          };
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(this.session));
-          this.notify();
-        }
-      } catch {}
-    }
-
-    this.refreshClientId().catch(() => {});
-
-    if (!this.isAuthenticated() && window.electronAPI?.syncSession) {
-      try {
-        const syncRes = await window.electronAPI.syncSession();
-        if (syncRes && syncRes.success && syncRes.token) {
-          this.setSession(syncRes.token, syncRes.clientId);
-        }
+        cb();
       } catch {}
     }
   }
 
+  private async initAutoSync(): Promise<void> {
+    if (typeof window === 'undefined') return;
+
+    const previous = this.session;
+    const bridge = window.electronAPI;
+    if (bridge?.loadAuthSession) {
+      try {
+        const saved = await bridge.loadAuthSession();
+        if (this.session !== previous) return;
+        if (saved?.oauthToken) {
+          this.session = saved;
+          this.removeLegacySession();
+          this.notify();
+        } else if (this.isAuthenticated()) {
+          await this.persistSession();
+        } else if (bridge.syncSession) {
+          const synced = await bridge.syncSession().catch(() => null);
+          if (this.session === previous && synced?.success && synced.token) {
+            this.session = {
+              oauthToken: synced.token,
+              clientId: synced.clientId || this.getClientId(),
+            };
+            await this.persistSession();
+          }
+        }
+      } catch {
+        this.removeLegacySession();
+      }
+    } else {
+      this.removeLegacySession();
+    }
+
+    if (!this.isAuthenticated()) void this.refreshClientId().catch(() => {});
+  }
+
+  public async refreshOAuthSession(staleToken?: string): Promise<string | null> {
+    if (this.refreshingOAuthPromise) {
+      return this.refreshingOAuthPromise;
+    }
+
+    const failedToken = staleToken ?? this.getOAuthToken();
+    if (
+      failedToken &&
+      failedToken === this.lastFailedStaleToken &&
+      Date.now() - this.lastOAuthRefreshFailureAt < 15_000
+    ) {
+      return null;
+    }
+
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI;
+    const refreshFn = bridge?.refreshSession ?? bridge?.syncSession;
+    if (!refreshFn) return null;
+
+    this.refreshingOAuthPromise = (async () => {
+      try {
+        const res = await refreshFn(failedToken);
+        if (res?.success && res.token) {
+          const cleanToken = res.token.startsWith('OAuth ') ? res.token.slice(6).trim() : res.token.trim();
+          if (cleanToken && cleanToken !== failedToken) {
+            this.lastOAuthRefreshFailureAt = 0;
+            this.lastFailedStaleToken = '';
+            const preservedUser = this.session?.user;
+            this.setSession(cleanToken, res.clientId || this.getClientId(), preservedUser);
+            return cleanToken;
+          }
+        }
+      } catch {}
+      this.lastOAuthRefreshFailureAt = Date.now();
+      this.lastFailedStaleToken = failedToken;
+      return null;
+    })().finally(() => {
+      this.refreshingOAuthPromise = null;
+    });
+
+    return this.refreshingOAuthPromise;
+  }
+
   public async refreshClientId(force = false): Promise<string> {
-    if (this.refreshingPromise && !force) {
+    if (this.refreshingPromise) {
       return this.refreshingPromise;
     }
 
+    const session = this.session;
     this.refreshingPromise = (async () => {
       try {
         if (window.electronAPI?.getClientId) {
           const freshId = await window.electronAPI.getClientId(force);
           if (freshId && typeof freshId === 'string' && freshId.length === 32) {
-            if (this.session) {
+            if (this.session && this.session === session) {
               this.session.clientId = freshId;
               this.persistSession();
             }
@@ -128,20 +206,8 @@ export class AuthService {
     return result;
   }
 
-  public async syncSessionFromCookies(): Promise<{ success: boolean; token?: string; error?: string }> {
-    if (window.electronAPI?.syncSession) {
-      try {
-        const res = await window.electronAPI.syncSession();
-        if (res && res.success && res.token) {
-          this.setSession(res.token, res.clientId);
-          return { success: true, token: res.token };
-        }
-        return { success: false, error: res?.error || 'No active SoundCloud cookies found' };
-      } catch (err: any) {
-        return { success: false, error: err?.message || 'Sync failed' };
-      }
-    }
-    return { success: false, error: 'Desktop integration required for auto-sync' };
+  public whenStored(): Promise<unknown> {
+    return this.storageTask;
   }
 
   public getSession(): AuthSession {
@@ -164,7 +230,7 @@ export class AuthService {
     this.session = {
       oauthToken: cleanToken,
       clientId: clientId || this.getClientId(),
-      user: user || this.session?.user,
+      user: user || (cleanToken === this.session?.oauthToken ? this.session.user : undefined),
     };
     this.persistSession();
   }
@@ -177,22 +243,24 @@ export class AuthService {
     this.persistSession();
   }
 
-  public clearSession(): void {
-    this.session = {
-      oauthToken: '',
-      clientId: this.session?.clientId || DEFAULT_CLIENT_ID,
-    };
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {}
-    if (typeof window !== 'undefined' && window.electronAPI?.clearAuthSession) {
-      window.electronAPI.clearAuthSession().catch(() => {});
-    }
+  public async clearSession(clearCookies = true): Promise<void> {
+    this.session = { oauthToken: '', clientId: this.getClientId() };
+    this.removeLegacySession();
     this.notify();
+    const bridge = typeof window === 'undefined' ? undefined : window.electronAPI;
+    if (bridge?.clearAuthSession) {
+      this.storageTask = this.storageTask.catch(() => {}).then(() => bridge.clearAuthSession!({ clearCookies }));
+      await this.storageTask;
+    }
   }
 
-  public logout(): void {
-    this.clearSession();
+  public async expireSession(): Promise<void> {
+    await this.clearSession(false);
+    this.notifySessionExpired();
+  }
+
+  public logout(): Promise<void> {
+    return this.clearSession(true);
   }
 
   public isAuthenticated(): boolean {

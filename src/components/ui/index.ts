@@ -6,3 +6,4 @@ export * from './TrackRow';
 export * from './TrackCard';
 export * from './EmptyState';
 export * from './ErrorState';
+export * from './PlayingBars';

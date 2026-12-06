@@ -79,7 +79,7 @@ export const TrackPageView: React.FC<TrackPageViewProps> = ({
       try {
         const [trackData, commentsData, related] = await Promise.all([
           soundcloudApi.fetchTrack(trackId),
-          soundcloudApi.getTrackComments(trackId),
+          soundcloudApi.getTrackComments(trackId).catch(() => []),
           soundcloudApi.getRelatedTracks(trackId, 10),
         ]);
         if (!isCancelled) {
@@ -263,8 +263,9 @@ export const TrackPageView: React.FC<TrackPageViewProps> = ({
               size="sm"
               variant="secondary"
               icon={<Repeat2 size={15} className={reposted ? 'text-sc-accent' : ''} />}
-              onClick={() => {
-                const next = soundcloudApi.toggleRepost(track);
+              onClick={async () => {
+                const next = await soundcloudApi.toggleRepost(track).catch(() => undefined);
+                if (next === undefined) return;
                 setReposted(next);
                 showNotice(next ? 'Репост добавлен' : 'Репост удалён');
               }}

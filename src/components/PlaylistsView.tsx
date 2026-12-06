@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Playlist, Track } from '@/types';
 import { soundcloudApi } from '@/services/api';
+import { authService } from '@/services/auth';
 import { useI18n } from '@/services/i18n';
 import { Play, ListMusic, Loader2, RefreshCw } from 'lucide-react';
 import TrackList from './TrackList';
@@ -32,34 +33,46 @@ export default function PlaylistsView({
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [activeCategory, setActiveCategory] = useState('All');
   const [loading, setLoading] = useState(false);
+  const lastFetchAtRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-  const fetchPlaylists = async (silent = false, forceRefresh = false) => {
+  const fetchPlaylists = useCallback(async (silent = false, forceRefresh = false) => {
+    if (inFlightRef.current) return;
+    if (!forceRefresh && silent && Date.now() - lastFetchAtRef.current < 60_000) return;
+    inFlightRef.current = true;
     if (!silent) setLoading(true);
     try {
       const list = await soundcloudApi.getUserPlaylists(forceRefresh);
-      setPlaylists(list);
+      setPlaylists((prev) => (list.length > 0 || prev.length === 0 ? list : prev));
+      lastFetchAtRef.current = Date.now();
     } catch {
     } finally {
+      inFlightRef.current = false;
       if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchPlaylists();
+    void fetchPlaylists(false, false);
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') fetchPlaylists(true, false);
+      if (document.visibilityState === 'visible') void fetchPlaylists(true, false);
     }, 60000);
 
     const onFocus = () => {
-      fetchPlaylists(true, false);
+      void fetchPlaylists(true, false);
     };
     window.addEventListener('focus', onFocus);
+
+    const unsubAuth = authService.subscribe(() => {
+      void fetchPlaylists(true, true);
+    });
 
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      unsubAuth();
     };
-  }, []);
+  }, [fetchPlaylists]);
 
   const deduplicatedPlaylists = useMemo(() => {
     const seenIds = new Set<string | number>();
@@ -164,14 +177,7 @@ export default function PlaylistsView({
     });
   }, [deduplicatedPlaylists, activeCategory]);
 
-  const handleOpenPlaylist = async (p: Playlist) => {
-    if (p.tracks.length === 0) {
-      const detailed = await soundcloudApi.getPlaylistDetails(p.id);
-      if (detailed) {
-        onSelectPlaylist(detailed);
-        return;
-      }
-    }
+  const handleOpenPlaylist = (p: Playlist) => {
     onSelectPlaylist(p);
   };
 
@@ -184,7 +190,7 @@ export default function PlaylistsView({
     }
     onSelectPlaylist(target);
     if (target.tracks.length > 0) {
-      onTrackPlay(target.tracks[0]);
+      onTrackPlay(target.tracks[0], target.tracks);
     }
   };
 
@@ -274,8 +280,12 @@ export default function PlaylistsView({
                   {p.artist === 'New!' || !p.artist ? 'SoundCloud' : p.artist}
                 </p>
                 <div className="mt-2 flex items-center justify-between text-[10px] text-sc-text-secondary/80">
-                  <span>{p.tracks.length > 0 ? `${p.tracks.length} ${t('tracksCount')}` : t('playlists')}</span>
-                  <span className="text-sc-accent font-medium">SoundCloud</span>
+                  <span>
+                    {(p.trackCount || p.tracks.length) > 0
+                      ? `${p.trackCount || p.tracks.length} ${t('tracksCount')}`
+                      : (p.isAlbum ? t('albumBadge') : t('playlists'))}
+                  </span>
+                  <span className="text-sc-accent font-medium">{p.isAlbum ? t('albumBadge') : 'SoundCloud'}</span>
                 </div>
               </div>
             </div>

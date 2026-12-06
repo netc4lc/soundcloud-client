@@ -1,3 +1,4 @@
+import { soundcloudApi } from '@/services/api';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -23,8 +24,16 @@ import {
   ExternalLink,
   Loader2,
   Headphones,
+  Sparkles,
+  AudioLines,
+  ArrowUpCircle,
+  BarChart3,
+  AudioWaveform,
+  Waves,
+  Orbit,
+  EyeOff,
 } from 'lucide-react';
-import { themeService, ThemeDefinition, CustomBackground } from '@/services/theme';
+import { themeService, ThemeDefinition, CustomBackground, VisualizerMode } from '@/services/theme';
 import { authService } from '@/services/auth';
 import { ALL_WALLPAPERS } from '@/data/wallpapers';
 import { pinterestService, PinterestWallpaperItem, AESTHETIC_SEARCH_TAGS } from '@/services/pinterest';
@@ -49,9 +58,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [activeTab, setActiveTab] = useState(initialTab);
   const [currentTheme, setCurrentTheme] = useState<ThemeDefinition>(themeService.getTheme());
   const [themes] = useState<ThemeDefinition[]>(themeService.getAllThemes());
+  const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>(() => themeService.getVisualizerMode());
   const [bgConfig, setBgConfig] = useState<CustomBackground>(themeService.getBackground());
   const [customUrl, setCustomUrl] = useState(bgConfig.url || '');
-  const [downloadFolder, setDownloadFolder] = useState<string>('Default (Downloads/SoundCloud)');
+  const [downloadFolder, setDownloadFolder] = useState('');
+  const [folderError, setFolderError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    window.electronAPI?.getDownloadFolder?.().then((folder) => {
+      if (active) setDownloadFolder(folder);
+    }).catch((error: Error) => {
+      if (active) setFolderError(error.message);
+    });
+    return () => { active = false; };
+  }, []);
   const [syncingSession, setSyncingSession] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
@@ -211,7 +232,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSyncingSession(true);
     setSyncStatus(null);
     try {
-      const res = await authService.syncSessionFromCookies();
+      const res = await soundcloudApi.syncSessionFromCookies();
       if (res.success) {
         setSyncStatus(t('loginSuccess'));
         setTimeout(() => window.location.reload(), 1000);
@@ -226,16 +247,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleChooseFolder = async () => {
-    if (!(window as any).electronAPI?.selectDownloadFolder) return;
-    const folder = await (window as any).electronAPI.selectDownloadFolder();
-    if (folder) {
-      setDownloadFolder(folder);
+    setFolderError('');
+    try {
+      const folder = await window.electronAPI?.selectDownloadFolder(true);
+      if (folder) setDownloadFolder(folder);
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : t('downloadsFolderError'));
     }
   };
 
-  const handleOpenFolder = () => {
-    if ((window as any).electronAPI?.openDownloadsFolder) {
-      (window as any).electronAPI.openDownloadsFolder();
+  const handleOpenFolder = async () => {
+    setFolderError('');
+    try {
+      const result = await window.electronAPI?.openDownloadsFolder();
+      if (result && !result.success) setFolderError(result.error || t('downloadsFolderError'));
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : t('downloadsFolderError'));
     }
   };
 
@@ -248,7 +275,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     { id: 'downloads', label: t('downloads'), icon: <Download size={14} /> },
     { id: 'account', label: t('profile'), icon: <User size={14} /> },
     ...(window.electronAPI?.setDiscordPresence ? [{ id: 'discord', label: 'Discord', icon: <Headphones size={14} /> }] : []),
-    ...(window.electronAPI ? [{ id: 'updates', label: t('appUpdates'), icon: <Download size={14} /> }] : []),
+    ...(window.electronAPI ? [{ id: 'updates', label: t('appUpdates'), icon: <ArrowUpCircle size={14} /> }] : []),
   ];
 
   return (
@@ -306,6 +333,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     {isSelected && (
                       <span className="w-4 h-4 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shrink-0">
+                        <Check size={10} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="border-t border-sc-border pt-6">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              <AudioLines size={16} className="text-sc-accent" />
+              <span>{t('visualizerTitle')}</span>
+            </h2>
+            <p className="text-xs text-sc-text-secondary mt-1">
+              {t('visualizerSubtitle')}
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+              {([
+                { id: 'bars-aurora', label: t('visualizerBarsAurora'), desc: t('visualizerBarsAuroraDesc'), icon: BarChart3 },
+                { id: 'mirror-bars', label: t('visualizerMirror'), desc: t('visualizerMirrorDesc'), icon: AudioWaveform },
+                { id: 'wave', label: t('visualizerWave'), desc: t('visualizerWaveDesc'), icon: Waves },
+                { id: 'particles', label: t('visualizerParticles'), desc: t('visualizerParticlesDesc'), icon: Sparkles },
+                { id: 'aurora', label: t('visualizerAurora'), desc: t('visualizerAuroraDesc'), icon: Orbit },
+                { id: 'off', label: t('visualizerOff'), desc: t('visualizerOffDesc'), icon: EyeOff },
+              ] as { id: VisualizerMode; label: string; desc: string; icon: React.ComponentType<{ size?: number; className?: string }> }[]).map((opt) => {
+                const selected = visualizerMode === opt.id;
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      themeService.setVisualizerMode(opt.id);
+                      setVisualizerMode(opt.id);
+                    }}
+                    className={`flex items-start justify-between gap-3 p-3.5 rounded-sc-card border text-left transition-all active:scale-[0.98] ${
+                      selected
+                        ? 'border-sc-border-strong bg-sc-surface-2 ring-1 ring-white/20 shadow-md'
+                        : 'border-sc-border bg-sc-surface-2/60 hover:border-sc-border-strong hover:bg-sc-surface-2'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <Icon size={13} className={opt.id === 'off' ? 'text-sc-text-tertiary shrink-0' : 'text-sc-accent shrink-0'} />
+                        {opt.label}
+                      </span>
+                      <span className="text-[11px] text-sc-text-tertiary block mt-1 leading-snug">
+                        {opt.desc}
+                      </span>
+                    </div>
+                    {selected && (
+                      <span className="w-4 h-4 rounded-full bg-sc-accent text-sc-text-on-accent flex items-center justify-center shrink-0 mt-0.5">
                         <Check size={10} />
                       </span>
                     )}
@@ -1047,7 +1128,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-col sm:flex-row items-center gap-3 p-3.5 rounded-sc-card bg-sc-surface-2 border border-sc-border">
             <Folder size={18} className="text-sc-accent shrink-0" />
             <span className="text-xs font-mono text-sc-text-secondary truncate flex-1 min-w-0 w-full sm:w-auto">
-              {downloadFolder}
+              {downloadFolder || t('downloadsDefaultFolder')}
             </span>
             <div className="flex items-center gap-2 shrink-0">
               <Button size="sm" variant="secondary" onClick={handleChooseFolder}>
@@ -1058,6 +1139,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </Button>
             </div>
           </div>
+          {folderError && <p role="alert" className="text-xs text-red-400">{folderError}</p>}
         </div>
       )}
 
@@ -1120,8 +1202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   variant="danger"
                   icon={<LogOut size={13} />}
                   onClick={() => {
-                    authService.logout();
-                    window.location.reload();
+                    void authService.logout().then(() => window.location.reload()).catch(() => setSyncStatus(t('loginNetworkError')));
                   }}
                 >
                   {t('logout')}

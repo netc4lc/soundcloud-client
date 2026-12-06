@@ -30,6 +30,7 @@ import { formatTime } from '@/services/utils';
 import { audioService, EqualizerPreset } from '@/services/audio';
 import { useI18n } from '@/services/i18n';
 import Waveform from './Waveform';
+import { PlayingBars } from './ui/PlayingBars';
 
 interface MiniPlayerProps {
   track: Track | null;
@@ -164,11 +165,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
   ];
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-40 flex h-[74px] items-center gap-4 border-t border-sc-border bg-sc-bg px-5 select-none transition-colors shadow-2xl">
+    <div className="sc-slide-up fixed bottom-0 left-0 right-0 z-40 flex h-[74px] items-center gap-4 border-t border-sc-border bg-sc-bg/95 backdrop-blur-xl px-5 select-none transition-colors shadow-2xl">
 
       <div className="flex w-72 shrink-0 items-center gap-3 overflow-hidden">
         <div
-          className="relative h-12 w-12 shrink-0 rounded-sc overflow-hidden bg-sc-surface border border-sc-border cursor-pointer group shadow-md"
+          className={`relative h-12 w-12 shrink-0 rounded-sc overflow-hidden bg-sc-surface border border-sc-border cursor-pointer group shadow-md transition-shadow duration-300 ${
+            isPlaying && !isBuffering ? 'sc-artwork-pulse' : ''
+          }`}
           onClick={onTrackTitleClick}
         >
           <img
@@ -176,6 +179,11 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
             alt={track.title}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
+          {isPlaying && !isBuffering && (
+            <div className="pointer-events-none absolute bottom-1 right-1 rounded bg-black/70 px-1 py-0.5 backdrop-blur-sm">
+              <PlayingBars size="sm" />
+            </div>
+          )}
         </div>
         <div className="overflow-hidden flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">

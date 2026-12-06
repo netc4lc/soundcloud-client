@@ -1,3 +1,4 @@
+import { soundcloudApi } from '@/services/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
@@ -48,8 +49,15 @@ export default function Header({
   const [isSyncing, setIsSyncing] = useState(false);
   const [overlayActive, setOverlayActive] = useState(false);
   const navigate = useNavigate();
-  const isAuth = authService.isAuthenticated();
-  const session = authService.getSession();
+  const [session, setSession] = useState(() => authService.getSession());
+  const isAuth = Boolean(session?.oauthToken && session.oauthToken.trim().length > 0);
+
+  useEffect(() => {
+    setSession({ ...authService.getSession() });
+    return authService.subscribe((next) => {
+      setSession({ ...next });
+    });
+  }, []);
 
   useEffect(() => {
     const syncNetworkStatus = async () => {
@@ -161,7 +169,7 @@ export default function Header({
   const handleQuickSync = async () => {
     setIsSyncing(true);
     try {
-      const res = await authService.syncSessionFromCookies();
+      const res = await soundcloudApi.syncSessionFromCookies();
       if (res.success) {
         window.location.reload();
       } else {
@@ -202,9 +210,10 @@ export default function Header({
 
   return (
     <header
-      className={`sticky top-0 z-40 flex h-14 items-center gap-2.5 border-b border-sc-border bg-sc-bg/95 backdrop-blur-md ${isMac ? 'pl-20 pr-4' : 'px-4'} select-none transition-colors`}
+      className={`sticky top-0 z-40 flex h-14 w-full max-w-full overflow-hidden items-center border-b border-sc-border bg-sc-bg/95 backdrop-blur-md ${isMac ? 'pl-[78px] pr-3' : 'pl-3 pr-0'} select-none transition-colors`}
       style={{ WebkitAppRegion: 'drag' } as any}
     >
+      <div className="flex flex-1 min-w-0 items-center gap-2 pr-2 overflow-hidden">
 
       <div
         className="flex items-center gap-0.5 shrink-0"
@@ -232,15 +241,15 @@ export default function Header({
         onClick={() => navigate('/')}
       >
         <div className="p-1 rounded-sc bg-sc-accent/15 group-hover:bg-sc-accent/25 transition-colors">
-          <Cloud size={22} className="text-sc-accent fill-current" />
+          <Cloud size={20} className="text-sc-accent fill-current" />
         </div>
-        <span className="text-sm font-extrabold tracking-tight text-white hidden sm:inline">
+        <span className="text-sm font-extrabold tracking-tight text-white hidden lg:inline">
           SoundCloud
         </span>
       </div>
 
       <nav
-        className="flex items-center gap-1 shrink-0 ml-1"
+        className="flex items-center gap-1 shrink-0"
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
         {navLinks.map((item) => (
@@ -249,7 +258,7 @@ export default function Header({
             to={item.to}
             end={item.to === '/'}
             className={({ isActive }) =>
-              `rounded-full px-2.5 sm:px-3 py-1.5 text-xs font-bold transition-all duration-150 ${
+              `rounded-full px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-all duration-150 ${
                 isActive
                   ? 'text-white bg-sc-surface border border-sc-border-strong shadow-sm'
                   : 'text-sc-text-secondary hover:text-white hover:bg-sc-hover'
@@ -263,7 +272,7 @@ export default function Header({
 
       <div
         ref={searchBoxRef}
-        className="relative flex-1 min-w-[120px] max-w-md mx-1.5 sm:mx-2 shrink"
+        className="relative flex-1 min-w-[70px] max-w-sm mx-1 shrink"
         style={{ WebkitAppRegion: 'no-drag' } as any}
       >
         <Search
@@ -289,7 +298,7 @@ export default function Header({
         )}
 
         {searchFocused && recentSearches.length > 0 && (
-          <div className="absolute left-0 right-0 top-10 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50">
+          <div className="fixed left-1/2 -translate-x-1/2 top-14 w-[min(24rem,calc(100vw-2rem))] rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50">
             <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-sc-text-tertiary">
               Недавние запросы
             </div>
@@ -340,7 +349,7 @@ export default function Header({
         {isElectron && !isMac && (
           <button
             onClick={handleToggleOverlay}
-            className={`h-8 hidden sm:flex items-center justify-center gap-1.5 rounded-full border px-2.5 xl:px-3 text-xs font-semibold transition-all shadow-sm shrink-0 active:scale-95 ${
+            className={`h-8 hidden md:flex items-center justify-center gap-1.5 rounded-full border px-2.5 2xl:px-3 text-xs font-semibold transition-all shadow-sm shrink-0 active:scale-95 ${
               overlayActive
                 ? 'bg-sc-accent/20 border-sc-accent text-sc-accent'
                 : 'border-sc-border bg-sc-surface text-sc-text-secondary hover:text-white hover:border-sc-border-strong'
@@ -348,7 +357,7 @@ export default function Header({
             title="Плавающий оверлей на рабочем столе (Desktop Island HUD)"
           >
             <PictureInPicture2 size={13} className="text-sc-accent shrink-0" />
-            <span className="hidden xl:inline">Оверлей</span>
+            <span className="hidden 2xl:inline">Оверлей</span>
           </button>
         )}
 
@@ -364,7 +373,7 @@ export default function Header({
         {proxyInfo && (
           <button
             onClick={() => navigate('/settings?tab=network')}
-            className={`h-8 hidden lg:flex items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition-all border shrink-0 ${
+            className={`h-8 hidden xl:flex items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold transition-all border shrink-0 ${
               proxyInfo.active
                 ? 'bg-emerald-950/40 text-emerald-400 border-emerald-800/60 hover:bg-emerald-900/40'
                 : 'bg-sc-surface text-sc-text-tertiary border-sc-border hover:text-white'
@@ -376,24 +385,24 @@ export default function Header({
                 proxyInfo.active ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'
               }`}
             />
-            <span className="truncate max-w-[115px]">{proxyInfo.name}</span>
+            <span className="truncate max-w-[100px]">{proxyInfo.name}</span>
           </button>
         )}
 
         <button
           onClick={() => navigate('/settings')}
-          className="h-8 flex items-center justify-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 xl:px-3 text-xs font-semibold text-white hover:border-sc-border-strong hover:bg-sc-surface-2 transition-all shadow-sm shrink-0 active:scale-95"
+          className="h-8 flex items-center justify-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 2xl:px-3 text-xs font-semibold text-white hover:border-sc-border-strong hover:bg-sc-surface-2 transition-all shadow-sm shrink-0 active:scale-95"
           title={t('themeAndSettings')}
         >
           <Settings size={13} className="text-sc-accent shrink-0" />
-          <span className="hidden xl:inline">{t('settings')}</span>
+          <span className="hidden 2xl:inline">{t('settings')}</span>
         </button>
 
         {isAuth ? (
           <div className="relative">
             <button
               onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="h-8 flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface py-0.5 pl-1 pr-1.5 md:pr-2.5 transition-colors hover:border-sc-border-strong active:scale-95 shrink-0"
+              className="h-8 flex items-center gap-2 rounded-full border border-sc-border bg-sc-surface py-0.5 pl-1 pr-1.5 xl:pr-2.5 transition-colors hover:border-sc-border-strong active:scale-95 shrink-0"
             >
               {avatar ? (
                 <img
@@ -406,7 +415,7 @@ export default function Header({
                   {username.charAt(0).toUpperCase()}
                 </div>
               )}
-              <span className="text-xs font-semibold max-w-[80px] truncate text-white hidden md:inline">
+              <span className="text-xs font-semibold max-w-[76px] truncate text-white hidden xl:inline">
                 {username}
               </span>
             </button>
@@ -417,7 +426,7 @@ export default function Header({
                   className="fixed inset-0 z-40"
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="absolute right-0 top-10 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div className="fixed right-4 top-14 w-48 rounded-sc-card border border-sc-border-strong bg-sc-bg-elevated/95 backdrop-blur-2xl py-1.5 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100">
                   <button
                     onClick={() => {
                       setDropdownOpen(false);
@@ -459,15 +468,15 @@ export default function Header({
             <button
               onClick={handleQuickSync}
               disabled={isSyncing}
-              className="h-8 hidden md:flex items-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-3 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors shrink-0"
+              className="h-8 hidden lg:flex items-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-colors shrink-0"
               title={t('syncBrowserCookies')}
             >
               <RefreshCw size={12} className={isSyncing ? 'animate-spin text-sc-accent' : ''} />
-              <span>{t('syncCookies')}</span>
+              <span className="hidden 2xl:inline">{t('syncCookies')}</span>
             </button>
             <button
               onClick={onOpenLogin}
-              className="h-8 rounded-full bg-sc-accent px-4 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all shadow-md shadow-sc-accent/25 shrink-0 flex items-center justify-center"
+              className="h-8 rounded-full bg-sc-accent px-3.5 text-xs font-bold text-sc-text-on-accent hover:bg-sc-accent-hover active:bg-sc-accent-active transition-all shadow-md shadow-sc-accent/25 shrink-0 flex items-center justify-center"
             >
               {t('login')}
             </button>
@@ -475,13 +484,16 @@ export default function Header({
         )}
       </div>
 
+      </div>
+
       {isElectron && !isMac && (
         <div
-          className="flex items-center h-14 -mr-2 ml-1 shrink-0 z-50 select-none"
+          className="flex items-center h-14 shrink-0 z-50 select-none border-l border-sc-border/40"
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
           <button
             onClick={handleMinimize}
+            aria-label={t('minimize')}
             className="flex h-14 w-11 items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
             title={t('minimize')}
           >
@@ -489,6 +501,7 @@ export default function Header({
           </button>
           <button
             onClick={handleMaximize}
+            aria-label={t('maximize')}
             className="flex h-14 w-11 items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
             title={t('maximize')}
           >
@@ -496,6 +509,7 @@ export default function Header({
           </button>
           <button
             onClick={handleClose}
+            aria-label={t('close')}
             className="flex h-14 w-12 items-center justify-center text-zinc-300 hover:text-white hover:bg-[#e81123] active:bg-[#c40f1e] transition-colors cursor-pointer"
             title={t('close')}
           >
