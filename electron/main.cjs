@@ -978,17 +978,30 @@ async function resolvePinimgOriginal(rawUrl) {
 }
 
 handleApp('sc:search-pinterest', async (event, query, animated) => {
+  const fetchWithShortRetry = async (url, init, attempts = 2) => {
+    let lastErr;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const res = await net.fetch(url, { ...init, signal: AbortSignal.timeout(9000) });
+        if (res.ok || i + 1 >= attempts) return res;
+      } catch (err) {
+        lastErr = err;
+        if (i + 1 >= attempts) throw err;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw lastErr || new Error('Pinterest search request failed');
+  };
+
   try {
     const cleanQuery = (query || 'dark aesthetic').trim();
     const fullQuery = animated
       ? `site:pinterest.com ${cleanQuery} gif loop`
       : `site:pinterest.com ${cleanQuery} wallpaper 4k`;
 
-    const searchSignal = AbortSignal.timeout(10000);
-    const tokenRes = await net.fetch(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
-      signal: searchSignal,
+    const tokenRes = await fetchWithShortRetry(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
       },
@@ -1002,66 +1015,76 @@ handleApp('sc:search-pinterest', async (event, query, animated) => {
     const filterParam = animated ? '&f=type:gif' : '';
     const apiReq = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(fullQuery)}&vqd=${vqd}${filterParam}`;
 
-    const res = await net.fetch(apiReq, {
-      signal: searchSignal,
+    const res = await fetchWithShortRetry(apiReq, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       },
     });
     if (!res.ok) throw new Error(`Image search: HTTP ${res.status}`);
     const data = JSON.parse((await readLimitedBody(res, 2_000_000)).toString('utf8'));
     const items = Array.isArray(data.results) ? data.results : [];
 
+    const minWidth = animated ? 320 : 1200;
+    const minHeight = animated ? 180 : 720;
     const filtered = items
       .filter((item) => {
         if (!isPinterestUrl(item?.image, true)) return false;
         if (item.image.includes('d53b014d86a6b6761bf649a0ed813c2b')) return false;
         if (item.image.includes('bing.net') || item.image.includes('gstatic.com')) return false;
-        if (item.width && item.width < (animated ? 720 : 1200)) return false;
-        if (item.height && item.height < (animated ? 480 : 720)) return false;
+        if (item.width && item.width < minWidth) return false;
+        if (item.height && item.height < minHeight) return false;
         return true;
       })
       .slice(0, 24);
 
-    const resolved = await Promise.all(
-      filtered.map(async (item, index) => {
-        const fullUrl = await resolvePinimgOriginal(item.image);
-        try {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 1800);
-          const headRes = await net.fetch(fullUrl, { method: 'HEAD', signal: ctrl.signal, redirect: 'error', credentials: 'omit' });
-          clearTimeout(timer);
-          if (!headRes.ok) return null;
-        } catch {
-          return null;
-        }
+    // Probe in small batches of 6 so proxy/CDN connections are not dropped by burst traffic.
+    const resolved = [];
+    for (let start = 0; start < filtered.length; start += 6) {
+      const batch = filtered.slice(start, start + 6);
+      const batchResults = await Promise.all(
+        batch.map(async (item, offset) => {
+          const index = start + offset;
+          const fullUrl = await resolvePinimgOriginal(item.image);
+          try {
+            const headRes = await net.fetch(fullUrl, {
+              method: 'HEAD',
+              signal: AbortSignal.timeout(3500),
+              redirect: 'follow',
+              credentials: 'omit',
+            });
+            if (!headRes.ok) return null;
+          } catch {
+            return null;
+          }
 
-        let thumbUrl = item.thumbnail || fullUrl;
-        if (thumbUrl.includes('bing.net') && fullUrl.includes('pinimg.com')) {
-          thumbUrl = fullUrl.replace('/originals/', '/736x/');
-        } else if (thumbUrl.includes('pinimg.com/originals/')) {
-          thumbUrl = thumbUrl.replace('/originals/', '/736x/');
-        }
+          let thumbUrl = item.thumbnail || fullUrl;
+          if (thumbUrl.includes('bing.net') && fullUrl.includes('pinimg.com')) {
+            thumbUrl = fullUrl.replace('/originals/', '/736x/');
+          } else if (thumbUrl.includes('pinimg.com/originals/')) {
+            thumbUrl = thumbUrl.replace('/originals/', '/736x/');
+          }
 
-        const isVideo = /\.(mp4|webm)$/i.test(fullUrl);
-        const isGif = /\.(gif)$/i.test(fullUrl) || !!animated;
-        const cleanTitle = (item.title || 'Wallpaper')
-          .replace(/\|.*|Etsy.*|-.*|Pinterest|Photo by .* on .*|Pin by .* on .*/gi, '')
-          .trim() || 'Wallpaper';
+          const isVideo = /\.(mp4|webm)$/i.test(fullUrl);
+          const isGif = /\.(gif)$/i.test(fullUrl) || !!animated;
+          const cleanTitle = (item.title || 'Wallpaper')
+            .replace(/\|.*|Etsy.*|-.*|Pinterest|Photo by .* on .*|Pin by .* on .*/gi, '')
+            .trim() || 'Wallpaper';
 
-        return {
-          id: `pin-${Date.now()}-${index}`,
-          title: cleanTitle,
-          url: fullUrl,
-          thumbnail: thumbUrl,
-          width: item.width,
-          height: item.height,
-          source: item.url,
-          type: isVideo ? 'video' : 'image',
-          isAnimated: isVideo || isGif,
-        };
-      })
-    );
+          return {
+            id: `pin-${Date.now()}-${index}`,
+            title: cleanTitle,
+            url: fullUrl,
+            thumbnail: thumbUrl,
+            width: item.width,
+            height: item.height,
+            source: item.url,
+            type: isVideo ? 'video' : 'image',
+            isAnimated: isVideo || isGif,
+          };
+        })
+      );
+      resolved.push(...batchResults);
+    }
     return resolved.filter(Boolean);
   } catch (err) {
     console.error('Electron Pinterest search error:', err);

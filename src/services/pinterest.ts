@@ -80,8 +80,8 @@ export class PinterestService {
           if (!item.image || !item.image.startsWith('http')) return false;
           if (item.image.includes('d53b014d86a6b6761bf649a0ed813c2b')) return false;
           if (item.image.includes('bing.net') || item.image.includes('gstatic.com')) return false;
-          if (item.width && item.width < (animated ? 720 : 1200)) return false;
-          if (item.height && item.height < (animated ? 480 : 720)) return false;
+          if (item.width && item.width < (animated ? 320 : 1200)) return false;
+          if (item.height && item.height < (animated ? 180 : 720)) return false;
           return true;
         })
         .map((item, index) => {

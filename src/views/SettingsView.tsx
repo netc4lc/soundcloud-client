@@ -638,16 +638,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <div
                         key={item.id}
                         onClick={async () => {
-                          if ((pinterestAnimated || isGif) && item.source && item.source.includes('pinterest.com/pin/')) {
-                            const resolved = await pinterestService.resolveUrl(item.source);
-                            if (resolved.success && resolved.url) {
-                              handleApplyBackground({
-                                ...bgConfig,
-                                type: resolved.type === 'video' ? 'video' : 'image',
-                                url: resolved.url,
-                              });
-                              return;
-                            }
+                          if (!isGif && !isVideo && pinterestAnimated && item.source && item.source.includes('pinterest.com/pin/')) {
+                            try {
+                              const resolved = await pinterestService.resolveUrl(item.source);
+                              if (resolved.success && resolved.url) {
+                                handleApplyBackground({
+                                  ...bgConfig,
+                                  type: resolved.type === 'video' ? 'video' : 'image',
+                                  url: resolved.url,
+                                });
+                                return;
+                              }
+                            } catch {}
                           }
                           handleApplyBackground({
                             ...bgConfig,
