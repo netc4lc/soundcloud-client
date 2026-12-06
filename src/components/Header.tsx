@@ -3,7 +3,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Search,
-  Cloud,
   User,
   Minus,
   Square,
@@ -241,8 +240,23 @@ export default function Header({
         style={{ WebkitAppRegion: 'no-drag' } as any}
         onClick={() => navigate('/')}
       >
-        <div className="p-1 rounded-sc bg-sc-accent/15 group-hover:bg-sc-accent/25 transition-colors">
-          <Cloud size={20} className="text-sc-accent fill-current" />
+        <div className="p-1.5 rounded-sc bg-sc-accent/15 group-hover:bg-sc-accent/25 transition-colors">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="text-sc-accent"
+            aria-hidden="true"
+          >
+            <rect x="2" y="12.5" width="1.8" height="5" rx="0.9" fill="currentColor" opacity="0.7" />
+            <rect x="5.2" y="10" width="1.8" height="7.5" rx="0.9" fill="currentColor" opacity="0.85" />
+            <rect x="8.4" y="8" width="1.8" height="9.5" rx="0.9" fill="currentColor" />
+            <path
+              d="M12.2 7.2a4.6 4.6 0 0 1 8.1 2.2 3.3 3.3 0 0 1-.4 6.6H12.2a.9.9 0 0 1-.9-.9V8.1c0-.5.4-.9.9-.9Z"
+              fill="currentColor"
+            />
+          </svg>
         </div>
         <span className="text-sm font-extrabold tracking-tight text-white hidden lg:inline">
           SoundCloud
@@ -344,7 +358,7 @@ export default function Header({
           className="relative h-8 flex items-center justify-center gap-1 rounded-full border border-sc-border bg-sc-surface px-2.5 text-xs font-semibold text-sc-text-secondary hover:text-white hover:border-sc-border-strong transition-all shadow-sm shrink-0 active:scale-95"
           title={t('downloads')}
         >
-          <Download size={13} className={activeDownloadsCount > 0 ? 'text-sc-accent animate-bounce' : 'text-sc-text-secondary'} />
+          <Download size={14} strokeWidth={1.75} className={activeDownloadsCount > 0 ? 'text-sc-accent animate-bounce' : 'text-sc-text-secondary'} />
           {activeDownloadsCount > 0 && (
             <span className="text-[10px] font-bold text-sc-accent tabular-nums">{activeDownloadsCount}</span>
           )}
@@ -360,7 +374,7 @@ export default function Header({
             }`}
             title="Плавающий оверлей на рабочем столе (Desktop Island HUD)"
           >
-            <PictureInPicture2 size={13} className="text-sc-accent shrink-0" />
+            <PictureInPicture2 size={14} strokeWidth={1.75} className="text-sc-accent shrink-0" />
             <span className="hidden 2xl:inline">Оверлей</span>
           </button>
         )}
@@ -370,7 +384,7 @@ export default function Header({
           className="h-8 flex items-center justify-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 text-xs font-bold text-sc-text-secondary hover:text-white hover:border-sc-accent transition-all shadow-sm shrink-0 active:scale-95"
           title={lang === 'ru' ? 'Сменить язык на English' : 'Switch language to Русский'}
         >
-          <Globe size={13} className="text-sc-accent shrink-0" />
+          <Globe size={14} strokeWidth={1.75} className="text-sc-accent shrink-0" />
           <span className="text-[11px] font-bold uppercase">{lang}</span>
         </button>
 
@@ -398,7 +412,7 @@ export default function Header({
           className="h-8 flex items-center justify-center gap-1.5 rounded-full border border-sc-border bg-sc-surface px-2.5 2xl:px-3 text-xs font-semibold text-white hover:border-sc-border-strong hover:bg-sc-surface-2 transition-all shadow-sm shrink-0 active:scale-95"
           title={t('themeAndSettings')}
         >
-          <Settings size={13} className="text-sc-accent shrink-0" />
+          <Settings size={14} strokeWidth={1.75} className="text-sc-accent shrink-0" />
           <span className="hidden 2xl:inline">{t('settings')}</span>
         </button>
 
@@ -509,7 +523,7 @@ export default function Header({
             className="flex h-14 w-11 items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
             title={t('minimize')}
           >
-            <Minus size={15} strokeWidth={2} />
+            <Minus size={16} strokeWidth={1.75} />
           </button>
           <button
             onClick={handleMaximize}
@@ -517,7 +531,7 @@ export default function Header({
             className="flex h-14 w-11 items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
             title={t('maximize')}
           >
-            <Square size={13} strokeWidth={1.8} />
+            <Square size={14} strokeWidth={1.75} />
           </button>
           <button
             onClick={handleClose}
@@ -525,7 +539,7 @@ export default function Header({
             className="flex h-14 w-12 items-center justify-center text-zinc-300 hover:text-white hover:bg-[#e81123] active:bg-[#c40f1e] transition-colors cursor-pointer"
             title={t('close')}
           >
-            <X size={16} strokeWidth={2} />
+            <X size={16} strokeWidth={1.75} />
           </button>
         </div>
       )}

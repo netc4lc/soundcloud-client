@@ -978,6 +978,7 @@ async function resolvePinimgOriginal(rawUrl) {
 }
 
 handleApp('sc:search-pinterest', async (event, query, animated) => {
+  const browserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   const fetchWithShortRetry = async (url, init, attempts = 2) => {
     let lastErr;
     for (let i = 0; i < attempts; i++) {
@@ -990,84 +991,159 @@ handleApp('sc:search-pinterest', async (event, query, animated) => {
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    throw lastErr || new Error('Pinterest search request failed');
+    throw lastErr || new Error('Wallpaper search request failed');
+  };
+
+  const probeMediaUrl = async (targetUrl) => {
+    try {
+      const headRes = await net.fetch(targetUrl, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(3500),
+        redirect: 'follow',
+        credentials: 'omit',
+        headers: { 'User-Agent': browserUa },
+      });
+      if (headRes.ok) return true;
+      if (headRes.status === 405 || headRes.status === 403) {
+        const getRes = await net.fetch(targetUrl, {
+          method: 'GET',
+          signal: AbortSignal.timeout(3500),
+          redirect: 'follow',
+          credentials: 'omit',
+          headers: { 'User-Agent': browserUa, Range: 'bytes=0-0' },
+        });
+        await getRes.body?.cancel().catch(() => {});
+        return getRes.ok || getRes.status === 206;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const searchBing = async (cleanQuery, animQuery, isAnim) => {
+    const queries = isAnim
+      ? [
+          { q: `${animQuery} animated wallpaper gif`, qft: '+filterui:photo-animatedgif+filterui:aspect-wide' },
+          { q: `${animQuery} animated gif`, qft: '+filterui:photo-animatedgif' },
+        ]
+      : [
+          { q: `${cleanQuery} desktop wallpaper 4k`, qft: '+filterui:imagesize-wallpaper+filterui:aspect-wide' },
+          { q: `site:pinterest.com ${cleanQuery} wallpaper`, qft: '+filterui:imagesize-wallpaper+filterui:aspect-wide' },
+          { q: `${cleanQuery} wallpaper 4k`, qft: '+filterui:imagesize-wallpaper' },
+        ];
+
+    const seen = new Set();
+    const candidates = [];
+    for (const entry of queries) {
+      if (candidates.length >= 24) break;
+      try {
+        const url = `https://www.bing.com/images/async?q=${encodeURIComponent(entry.q)}&qft=${encodeURIComponent(entry.qft)}&first=1&count=30`;
+        const res = await fetchWithShortRetry(url, {
+          headers: { 'User-Agent': browserUa, 'Accept-Language': 'en-US,en;q=0.9' },
+        });
+        if (!res.ok) continue;
+        const html = (await readLimitedBody(res, 2_500_000)).toString('utf8');
+        for (const match of html.matchAll(/m="([^"]+)"/g)) {
+          let meta;
+          try { meta = JSON.parse(match[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')); } catch { continue; }
+          const murl = typeof meta?.murl === 'string' ? meta.murl : '';
+          if (!/^https:\/\//i.test(murl) || seen.has(murl)) continue;
+          if (murl.includes('d53b014d86a6b6761bf649a0ed813c2b') || murl.includes('gstatic.com')) continue;
+          if (isAnim && !/\.gif(?:$|\?)|tenor\.com|giphy\.com|alphacoders|gifdb/i.test(murl)) continue;
+          seen.add(murl);
+          candidates.push({
+            image: murl,
+            thumbnail: typeof meta?.turl === 'string' && meta.turl.startsWith('https://') ? meta.turl : murl,
+            title: String(meta?.t || meta?.desc || 'Wallpaper'),
+            source: typeof meta?.purl === 'string' ? meta.purl : '',
+          });
+          if (candidates.length >= 24) break;
+        }
+      } catch {}
+    }
+    return candidates;
   };
 
   try {
     const cleanQuery = (query || 'dark aesthetic').trim();
-    const fullQuery = animated
-      ? `site:pinterest.com ${cleanQuery} gif loop`
-      : `site:pinterest.com ${cleanQuery} wallpaper 4k`;
+    const animQuery = cleanQuery.replace(/\b4k\b/gi, '').replace(/\s+/g, ' ').trim() || 'dark aesthetic';
 
-    const tokenRes = await fetchWithShortRetry(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
-    if (!tokenRes.ok) throw new Error(`Image search: HTTP ${tokenRes.status}`);
-    const html = (await readLimitedBody(tokenRes, 2_000_000)).toString('utf8');
-    const match = html.match(/vqd=["']?([0-9-]+)["']?/i) || html.match(/vqd=([0-9-]+)/i);
-    if (!match) return [];
+    let candidates = await searchBing(cleanQuery, animQuery, Boolean(animated));
 
-    const vqd = match[1];
-    const filterParam = animated ? '&f=type:gif' : '';
-    const apiReq = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(fullQuery)}&vqd=${vqd}${filterParam}`;
+    if (candidates.length === 0) {
+      const fullQuery = animated
+        ? `site:pinterest.com ${animQuery} gif loop`
+        : `site:pinterest.com ${cleanQuery} wallpaper 4k`;
+      try {
+        const tokenRes = await fetchWithShortRetry(`https://duckduckgo.com/?q=${encodeURIComponent(fullQuery)}&iax=images&ia=images`, {
+          headers: {
+            'User-Agent': browserUa,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+        const html = tokenRes.ok ? (await readLimitedBody(tokenRes, 2_000_000)).toString('utf8') : '';
+        const match = html.match(/vqd=["']?([0-9-]+)["']?/i) || html.match(/vqd=([0-9-]+)/i);
+        if (match) {
+          const filterParam = animated ? '&f=type:gif' : '';
+          const apiReq = `https://duckduckgo.com/i.js?l=us-en&o=json&q=${encodeURIComponent(fullQuery)}&vqd=${match[1]}${filterParam}`;
+          const res = await fetchWithShortRetry(apiReq, {
+            headers: { 'User-Agent': browserUa, 'Referer': 'https://duckduckgo.com/' },
+          });
+          if (res.ok && res.status === 200) {
+            const data = JSON.parse((await readLimitedBody(res, 2_000_000)).toString('utf8'));
+            if (!data?.challenge && Array.isArray(data?.results)) {
+              const minWidth = animated ? 320 : 1200;
+              const minHeight = animated ? 180 : 720;
+              candidates = data.results
+                .filter((item) => {
+                  if (!isPinterestUrl(item?.image, true)) return false;
+                  if (item.image.includes('d53b014d86a6b6761bf649a0ed813c2b')) return false;
+                  if (item.image.includes('bing.net') || item.image.includes('gstatic.com')) return false;
+                  if (item.width && item.width < minWidth) return false;
+                  if (item.height && item.height < minHeight) return false;
+                  return true;
+                })
+                .slice(0, 24)
+                .map((item) => ({
+                  image: item.image,
+                  thumbnail: item.thumbnail || item.image,
+                  title: item.title || 'Wallpaper',
+                  width: item.width,
+                  height: item.height,
+                  source: item.url,
+                }));
+            }
+          }
+        }
+      } catch {}
+    }
 
-    const res = await fetchWithShortRetry(apiReq, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-      },
-    });
-    if (!res.ok) throw new Error(`Image search: HTTP ${res.status}`);
-    const data = JSON.parse((await readLimitedBody(res, 2_000_000)).toString('utf8'));
-    const items = Array.isArray(data.results) ? data.results : [];
-
-    const minWidth = animated ? 320 : 1200;
-    const minHeight = animated ? 180 : 720;
-    const filtered = items
-      .filter((item) => {
-        if (!isPinterestUrl(item?.image, true)) return false;
-        if (item.image.includes('d53b014d86a6b6761bf649a0ed813c2b')) return false;
-        if (item.image.includes('bing.net') || item.image.includes('gstatic.com')) return false;
-        if (item.width && item.width < minWidth) return false;
-        if (item.height && item.height < minHeight) return false;
-        return true;
-      })
-      .slice(0, 24);
-
-    // Probe in small batches of 6 so proxy/CDN connections are not dropped by burst traffic.
     const resolved = [];
-    for (let start = 0; start < filtered.length; start += 6) {
-      const batch = filtered.slice(start, start + 6);
+    for (let start = 0; start < candidates.length; start += 6) {
+      const batch = candidates.slice(start, start + 6);
       const batchResults = await Promise.all(
         batch.map(async (item, offset) => {
           const index = start + offset;
-          const fullUrl = await resolvePinimgOriginal(item.image);
-          try {
-            const headRes = await net.fetch(fullUrl, {
-              method: 'HEAD',
-              signal: AbortSignal.timeout(3500),
-              redirect: 'follow',
-              credentials: 'omit',
-            });
-            if (!headRes.ok) return null;
-          } catch {
-            return null;
-          }
-
-          let thumbUrl = item.thumbnail || fullUrl;
-          if (thumbUrl.includes('bing.net') && fullUrl.includes('pinimg.com')) {
-            thumbUrl = fullUrl.replace('/originals/', '/736x/');
-          } else if (thumbUrl.includes('pinimg.com/originals/')) {
-            thumbUrl = thumbUrl.replace('/originals/', '/736x/');
-          }
+          const fullUrl = item.image.includes('pinimg.com')
+            ? await resolvePinimgOriginal(item.image)
+            : item.image;
+          // Reject low-res Pinterest thumbnails when original probe fell back to /236x/ or /474x/.
+          if (/pinimg\.com\/(?:236x|474x)\//i.test(fullUrl)) return null;
+          if (!(await probeMediaUrl(fullUrl))) return null;
 
           const isVideo = /\.(mp4|webm)$/i.test(fullUrl);
           const isGif = /\.(gif)$/i.test(fullUrl) || !!animated;
+
+          let thumbUrl = item.thumbnail || fullUrl;
+          if (isGif || isVideo) {
+            thumbUrl = fullUrl.includes('pinimg.com') ? fullUrl : (item.thumbnail || fullUrl);
+          } else if (thumbUrl.includes('pinimg.com/originals/')) {
+            thumbUrl = thumbUrl.replace('/originals/', '/736x/');
+          }
           const cleanTitle = (item.title || 'Wallpaper')
-            .replace(/\|.*|Etsy.*|-.*|Pinterest|Photo by .* on .*|Pin by .* on .*/gi, '')
+            .replace(/\|.*|Etsy.*|-.*|Pinterest|GIFs?|Photo by .* on .*|Pin by .* on .*/gi, '')
             .trim() || 'Wallpaper';
 
           return {
@@ -1077,7 +1153,7 @@ handleApp('sc:search-pinterest', async (event, query, animated) => {
             thumbnail: thumbUrl,
             width: item.width,
             height: item.height,
-            source: item.url,
+            source: item.source,
             type: isVideo ? 'video' : 'image',
             isAnimated: isVideo || isGif,
           };

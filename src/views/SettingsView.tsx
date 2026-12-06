@@ -1,5 +1,5 @@
 import { soundcloudApi } from '@/services/api';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Palette,
@@ -88,6 +88,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pinterestResults, setPinterestResults] = useState<PinterestWallpaperItem[]>([]);
   const [pinterestLoading, setPinterestLoading] = useState(false);
   const [pinterestError, setPinterestError] = useState<string | null>(null);
+  const searchRequestIdRef = useRef(0);
   const [pinLinkInput, setPinLinkInput] = useState('');
   const [pinLinkResolving, setPinLinkResolving] = useState(false);
   const [pinLinkStatus, setPinLinkStatus] = useState<{ success: boolean; msg: string } | null>(null);
@@ -116,18 +117,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const isAnim = forcedAnimated !== undefined ? forcedAnimated : pinterestAnimated;
     if (!query) return;
 
+    const reqId = ++searchRequestIdRef.current;
     setPinterestLoading(true);
     setPinterestError(null);
+    setBrokenWallpaperIds(new Set());
     try {
       const results = await pinterestService.search(query, isAnim);
+      if (reqId !== searchRequestIdRef.current) return;
       setPinterestResults(results);
       if (results.length === 0) {
         setPinterestError('Ничего не найдено по данному запросу. Попробуйте другой тег.');
       }
     } catch (err: any) {
+      if (reqId !== searchRequestIdRef.current) return;
       setPinterestError(err.message || 'Ошибка поиска в Pinterest');
     } finally {
-      setPinterestLoading(false);
+      if (reqId === searchRequestIdRef.current) {
+        setPinterestLoading(false);
+      }
     }
   };
 
@@ -141,13 +148,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await pinterestService.resolveUrl(raw);
       if (res.success && res.url) {
         const isVideo = res.type === 'video';
-        const updated: CustomBackground = {
-          ...bgConfig,
-          type: isVideo ? 'video' : 'image',
-          url: res.url,
-        };
-        setCustomUrl(res.url);
-        handleApplyBackground(updated);
+        applySelectedMedia(isVideo ? 'video' : 'image', res.url);
         setPinLinkStatus({
           success: true,
           msg: isVideo ? 'Оригинал видео (MP4) применен как живой фон!' : 'Оригинал высокого разрешения установлен как фон!',
@@ -189,18 +190,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     themeService.setBackground(newBg);
   };
 
+  // Selecting a new wallpaper restores crisp full-screen framing so prior blur/center settings never hide or crop it.
+  const applySelectedMedia = (type: 'image' | 'video', url: string) => {
+    setCustomUrl(url);
+    handleApplyBackground({
+      ...bgConfig,
+      type,
+      url,
+      fit: 'cover',
+      blur: 0,
+      opacity: Math.min(Math.max(bgConfig.opacity || 35, 15), 50),
+    });
+  };
+
   const handleNativeFileSelect = async () => {
     if ((window as any).electronAPI?.selectBackgroundFile) {
       try {
         const result = await (window as any).electronAPI.selectBackgroundFile();
         if (result && result.url) {
-          const updated: CustomBackground = {
-            ...bgConfig,
-            type: result.type,
-            url: result.url,
-          };
-          setCustomUrl(result.url);
-          handleApplyBackground(updated);
+          applySelectedMedia(result.type, result.url);
         }
       } catch (err) {
         console.error('Failed to select local background file:', err);
@@ -547,8 +555,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSearchPinterest()}
-                      disabled={pinterestLoading}
-                      className="px-4 py-2 rounded-sc bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50 shrink-0 shadow-md shadow-red-600/20 active:scale-95"
+                      className="px-4 py-2 rounded-sc bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 shadow-md shadow-red-600/20 active:scale-95"
                     >
                       {pinterestLoading ? (
                         <Loader2 size={14} className="animate-spin" />
@@ -625,7 +632,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
               ) : pinterestResults.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 max-h-[480px] overflow-y-auto pr-1">
+                <div
+                  className={`grid grid-cols-2 sm:grid-cols-3 gap-3.5 ${
+                    pinterestResults.length > 9 ? 'max-h-[480px] overflow-y-auto pr-1' : ''
+                  }`}
+                >
                   {pinterestResults.map((item) => {
                     if (brokenWallpaperIds.has(item.id)) return null;
                     const isSelected = bgConfig.url === item.url;
@@ -642,33 +653,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             try {
                               const resolved = await pinterestService.resolveUrl(item.source);
                               if (resolved.success && resolved.url) {
-                                handleApplyBackground({
-                                  ...bgConfig,
-                                  type: resolved.type === 'video' ? 'video' : 'image',
-                                  url: resolved.url,
-                                });
+                                applySelectedMedia(resolved.type === 'video' ? 'video' : 'image', resolved.url);
                                 return;
                               }
                             } catch {}
                           }
-                          handleApplyBackground({
-                            ...bgConfig,
-                            type: isVideo ? 'video' : 'image',
-                            url: item.url,
-                          });
+                          applySelectedMedia(isVideo ? 'video' : 'image', item.url);
                         }}
                         onMouseEnter={() => setHoveredVideoId(item.id)}
                         onMouseLeave={() => setHoveredVideoId(null)}
-                        className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] shadow-md bg-sc-bg-elevated ${
+                        className={`group cursor-pointer rounded-sc-card border overflow-hidden relative aspect-video transition-colors bg-sc-bg-elevated ${
                           isSelected
-                            ? 'border-red-500 ring-2 ring-red-500 shadow-red-500/25'
+                            ? 'border-red-500 ring-2 ring-red-500/70'
                             : 'border-sc-border hover:border-red-500/60'
                         }`}
                       >
                         <img
                           src={isGif && isHovered ? item.url : (item.thumbnail || item.url)}
                           alt=""
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover transition-opacity duration-200"
                           loading="lazy"
                           onError={() => {
                             setBrokenWallpaperIds((prev) => {
@@ -711,8 +714,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <span className="text-[11px] font-bold text-white leading-tight truncate">
                             {item.title}
                           </span>
-                          <span className="text-[9px] text-red-400 font-bold mt-0.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Check size={9} /> Установить как фон
+                          <span className="text-[10px] text-red-400 font-semibold mt-0.5 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <Check size={12} strokeWidth={2} /> Установить как фон
                           </span>
                         </div>
                       </div>
@@ -779,7 +782,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 max-h-[480px] overflow-y-auto pr-1">
+              <div className={`grid grid-cols-2 sm:grid-cols-3 gap-3.5 ${filteredWallpapers.length > 9 ? 'max-h-[500px] overflow-y-auto pr-1' : ''}`}>
                 {filteredWallpapers.map((w) => {
                   const isSelected = bgConfig.url === w.url;
                   const isHovered = hoveredVideoId === w.id;
@@ -791,28 +794,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   return (
                     <div
                       key={w.id}
-                      onClick={() =>
-                        handleApplyBackground({
-                          ...bgConfig,
-                          type: isVideo ? 'video' : 'image',
-                          url: w.url,
-                        })
-                      }
+                      onClick={() => applySelectedMedia(isVideo ? 'video' : 'image', w.url)}
                       onMouseEnter={() => setHoveredVideoId(w.id)}
                       onMouseLeave={() => setHoveredVideoId(null)}
-                      className={`group cursor-pointer rounded-sc border overflow-hidden relative aspect-video transition-all hover:scale-[1.02] sc-depth-card ${
+                      className={`group cursor-pointer rounded-sc-card border overflow-hidden relative aspect-video transition-colors sc-depth-card ${
                         isSelected
-                          ? 'border-sc-accent ring-2 ring-sc-accent sc-depth-accent'
+                          ? 'border-sc-accent ring-2 ring-sc-accent/70'
                           : 'border-sc-border hover:border-sc-accent/60'
                       }`}
                     >
                       {isLivePreset ? (
-                        <LiveWallpaperCanvas presetUrl={w.url} preview className="w-full h-full" />
+                        <LiveWallpaperCanvas presetUrl={w.url} preview animate={isHovered || isSelected} className="w-full h-full" />
                       ) : (
                         <img
                           src={isGif && isHovered ? w.url : w.thumbnail}
                           alt={w.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover"
                           loading="lazy"
                         />
                       )}

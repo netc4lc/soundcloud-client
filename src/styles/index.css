@@ -16,6 +16,14 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+svg {
+  shape-rendering: geometricPrecision;
+}
+
+img {
+  image-rendering: auto;
+}
+
 body:not(.overlay-mode) {
   background-image:
     radial-gradient(120% 70% at 50% -15%, color-mix(in srgb, var(--sc-accent) 8%, transparent), transparent 56%),
@@ -92,15 +100,15 @@ html.overlay-mode {
 .sc-has-custom-bg .bg-sc-surface,
 .sc-has-custom-bg .bg-sc-surface\/90,
 .sc-has-custom-bg .bg-sc-surface\/80 {
-  background-color: color-mix(in srgb, var(--sc-surface) 74%, transparent) !important;
-  backdrop-filter: blur(18px) saturate(1.15);
+  background-color: color-mix(in srgb, var(--sc-surface) 64%, transparent) !important;
+  backdrop-filter: blur(14px) saturate(1.12);
 }
 
 .sc-has-custom-bg .bg-sc-surface-2,
 .sc-has-custom-bg .bg-sc-surface-2\/70,
 .sc-has-custom-bg .bg-sc-surface-2\/60 {
-  background-color: color-mix(in srgb, var(--sc-surface-2) 72%, transparent) !important;
-  backdrop-filter: blur(14px);
+  background-color: color-mix(in srgb, var(--sc-surface-2) 62%, transparent) !important;
+  backdrop-filter: blur(12px);
 }
 
 .sc-bg-layer {
@@ -125,7 +133,7 @@ html.overlay-mode {
 .sc-vignette {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at center, transparent 40%, rgba(16, 16, 19, 0.92) 100%);
+  background: radial-gradient(circle at center, transparent 55%, rgba(12, 12, 16, 0.52) 100%);
   pointer-events: none;
 }
 

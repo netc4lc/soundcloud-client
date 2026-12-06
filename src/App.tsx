@@ -940,7 +940,7 @@ function AppContent() {
 
           <div
             className="absolute inset-0 bg-[#0a0a0d] pointer-events-none transition-opacity duration-200"
-            style={{ opacity: (customBg.opacity / 100) * 0.85 }}
+            style={{ opacity: (customBg.opacity / 100) * 0.55 }}
           />
         </div>
       )}

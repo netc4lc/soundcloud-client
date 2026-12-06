@@ -5,6 +5,7 @@ interface LiveWallpaperCanvasProps {
   blur?: number;
   className?: string;
   preview?: boolean;
+  animate?: boolean;
 }
 
 type PresetId =
@@ -35,6 +36,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
   blur = 0,
   className = 'w-full h-full',
   preview = false,
+  animate = true,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const preset = parsePresetId(presetUrl);
@@ -256,7 +258,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
         }
       }
 
-      if (!reducedMotion) {
+      if (!reducedMotion && animate) {
         rafId = requestAnimationFrame(draw);
       }
     };
@@ -266,7 +268,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
       cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [preset, preview]);
+  }, [preset, preview, animate]);
 
   return (
     <canvas
